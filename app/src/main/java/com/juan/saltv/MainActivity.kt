@@ -328,8 +328,15 @@ class MainActivity : AppCompatActivity() {
     private fun onCardClick(row: Row, item: Item, pos: Int) {
         remember(row, pos)
         val siblings = row.data ?: listOf(item)
-        if (row.isContinue) Nav.play(this, siblings, item, autoNext = false)
-        else Nav.open(this, item, siblings)
+        when {
+            row.isContinue -> Nav.play(this, siblings, item, autoNext = false)
+            // En directo, ↑/↓ y la lista de canales recorren TODOS los canales, no solo la categoría.
+            item.kind == Kind.LIVE -> lifecycleScope.launch {
+                val all = try { Repo.allLive(src()) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                Nav.play(this@MainActivity, if (all.contains(item)) all else siblings, item, autoNext = false)
+            }
+            else -> Nav.open(this, item, siblings)
+        }
     }
 
     // ---------- Adaptadores ----------

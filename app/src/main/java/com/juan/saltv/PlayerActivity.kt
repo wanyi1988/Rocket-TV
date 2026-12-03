@@ -394,7 +394,9 @@ class PlayerActivity : AppCompatActivity() {
         override fun getItemCount() = items.size
 
         override fun onBindViewHolder(h: VH, position: Int) {
-            h.tv.text = "${position + 1}   ${items[position].name}"
+            val it = items[position]
+            val newGroup = it.group.isNotBlank() && (position == 0 || items[position - 1].group != it.group)
+            h.tv.text = if (newGroup) "${position + 1}   ${it.name}      · ${it.group}" else "${position + 1}   ${it.name}"
             h.tv.isSelected = position == cur
         }
     }

@@ -384,6 +384,9 @@ object Repo {
         }
     }
 
+    /** Todos los canales en directo, en el orden de la lista (para el zapping). */
+    suspend fun allLive(src: Source): List<Item> = all(src, Kind.LIVE)
+
     suspend fun recent(src: Source): List<Item> {
         if (src.type != "xtream") return emptyList()
         return all(src, Kind.MOVIE).filter { it.added > 0 }.sortedByDescending { it.added }.take(25)
