@@ -77,6 +77,11 @@ class MainActivity : AppCompatActivity() {
             finish()
             return
         }
+        if (Cloud.loggedIn && !Session.profileChosen) {
+            startActivity(Intent(this, ProfilesActivity::class.java).putExtra("auto", true))
+            finish()
+            return
+        }
         setContentView(R.layout.activity_main)
         menu = findViewById(R.id.menu)
         heroImg = findViewById(R.id.heroImg)
@@ -85,7 +90,12 @@ class MainActivity : AppCompatActivity() {
         statusView = findViewById(R.id.status)
         rowsView = findViewById(R.id.rows)
 
-        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", "Cambiar lista", "Actualizar app").forEachIndexed { i, label ->
+        val profileLabel = when {
+            Cloud.loggedIn && store.profileName.isNotBlank() -> "Perfil: ${store.profileName}"
+            Cloud.loggedIn -> "Perfiles"
+            else -> "Cuenta"
+        }
+        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", profileLabel, "Cambiar lista", "Actualizar app").forEachIndexed { i, label ->
             val tv = layoutInflater.inflate(R.layout.item_menu, menu, false) as TextView
             tv.text = label
             tv.setOnClickListener { onMenu(i) }
@@ -186,12 +196,14 @@ class MainActivity : AppCompatActivity() {
             3 -> open(sectionPage("Películas", 3, Kind.MOVIE), true)
             4 -> open(sectionPage("Series", 4, Kind.SERIES), true)
             5 -> open(myListPage(), true)
-            6 -> startActivity(Intent(this, SetupActivity::class.java))
-            7 -> checkUpdate(manual = true)
+            6 -> startActivity(Intent(this, ProfilesActivity::class.java))
+            7 -> startActivity(Intent(this, SetupActivity::class.java))
+            8 -> checkUpdate(manual = true)
         }
     }
 
     private fun homePage() = Page("Inicio", 1, dynamic = true) {
+        Cloud.pullIfStale(store)
         val src = src()
         val rows = ArrayList<Row>()
         val cont = store.continueList()

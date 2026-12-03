@@ -451,6 +451,7 @@ class PlayerActivity : AppCompatActivity() {
             save()
             player.pause()
         }
+        Cloud.pushNow()
     }
 
     override fun onDestroy() {

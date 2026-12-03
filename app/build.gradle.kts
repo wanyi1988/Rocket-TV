@@ -5,6 +5,13 @@ plugins {
 
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
+// Datos públicos del proyecto de Supabase (la clave "anon" está pensada para ir dentro de la app;
+// los datos de cada usuario los protege la base de datos con sus reglas de acceso).
+val cloud = java.util.Properties().apply {
+    val f = file("cloud.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.juan.saltv"
     compileSdk = 34
@@ -15,6 +22,8 @@ android {
         targetSdk = 34
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
+        buildConfigField("String", "SUPABASE_URL", "\"${cloud.getProperty("url", "")}\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"${cloud.getProperty("key", "")}\"")
     }
 
     // Clave fija para que cada versión nueva se instale encima de la anterior

@@ -65,77 +65,115 @@ object Session {
     var startOver: Boolean = false
     var detailItem: Item? = null
     var related: List<Item> = emptyList()
+    /** Ya se eligió perfil desde que se abrió la app. */
+    var profileChosen: Boolean = false
 }
 
+/**
+ * Datos guardados en el Fire Stick. Mi lista y "Seguir viendo" son de cada perfil.
+ * Al quitar algo se guarda una marca con la hora (en vez de borrarlo) para que la
+ * sincronización entre aparatos sepa qué cambio es el más reciente.
+ */
 class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("saltv", Context.MODE_PRIVATE)
+
+    companion object {
+        const val LOCAL = "local"
+        /** Se llama cuando cambian Mi lista o el progreso (para subirlo a la nube). */
+        var onChange: (() -> Unit)? = null
+
+        fun sourceToJson(v: Source): JSONObject = JSONObject()
+            .put("type", v.type).put("url", v.url).put("server", v.server)
+            .put("user", v.user).put("pass", v.pass)
+
+        fun sourceFromJson(o: JSONObject): Source = Source(o.optString("type"), o.optString("url"),
+            o.optString("server"), o.optString("user"), o.optString("pass"))
+    }
 
     var source: Source?
         get() {
             val s = p.getString("source", null) ?: return null
-            val o = JSONObject(s)
-            return Source(o.optString("type"), o.optString("url"), o.optString("server"),
-                o.optString("user"), o.optString("pass"))
+            return try { sourceFromJson(JSONObject(s)) } catch (e: Exception) { null }
         }
         set(v) {
             val e = p.edit()
-            if (v == null) e.remove("source") else e.putString("source", JSONObject()
-                .put("type", v.type).put("url", v.url).put("server", v.server)
-                .put("user", v.user).put("pass", v.pass).toString())
+            if (v == null) e.remove("source") else e.putString("source", sourceToJson(v).toString())
             e.apply()
         }
 
-    private fun progress(): JSONObject =
-        try { JSONObject(p.getString("progress", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+    var profileId: String
+        get() = p.getString("profile_id", LOCAL) ?: LOCAL
+        set(v) = p.edit().putString("profile_id", v).apply()
 
-    fun position(url: String): Long = progress().optJSONObject(url)?.optLong("pos") ?: 0L
+    var profileName: String
+        get() = p.getString("profile_name", "") ?: ""
+        set(v) = p.edit().putString("profile_name", v).apply()
+
+    private fun key(base: String, profile: String = profileId) = if (profile == LOCAL) base else "${base}_$profile"
+
+    private fun read(base: String, profile: String = profileId): JSONObject =
+        try { JSONObject(p.getString(key(base, profile), "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+
+    private fun write(base: String, o: JSONObject, notify: Boolean = true) {
+        p.edit().putString(key(base), o.toString()).apply()
+        if (notify) onChange?.invoke()
+    }
+
+    // ----- Seguir viendo -----
+    private fun progress() = read("progress")
+
+    private fun live(o: JSONObject?): JSONObject? = if (o == null || o.optBoolean("done") || o.optBoolean("deleted")) null else o
+
+    fun position(url: String): Long = live(progress().optJSONObject(url))?.optLong("pos") ?: 0L
 
     fun saveProgress(item: Item, pos: Long, dur: Long) {
         val all = progress()
         when {
-            dur > 0 && pos > dur * 0.95 -> all.remove(item.url) // terminado
+            dur > 0 && pos > dur * 0.95 -> {
+                if (live(all.optJSONObject(item.url)) == null) return
+                all.put(item.url, JSONObject().put("done", true).put("t", System.currentTimeMillis())) // terminado
+            }
             pos > 15_000 -> all.put(item.url, JSONObject()
                 .put("name", item.name).put("logo", item.logo).put("kind", item.kind.name)
                 .put("pos", pos).put("dur", dur).put("t", System.currentTimeMillis()))
             else -> return
         }
-        p.edit().putString("progress", all.toString()).apply()
+        write("progress", all)
     }
 
     fun percent(url: String): Int {
-        val o = progress().optJSONObject(url) ?: return -1
+        val o = live(progress().optJSONObject(url)) ?: return -1
         val dur = o.optLong("dur")
         return if (dur > 0) (o.optLong("pos") * 100 / dur).toInt() else -1
     }
 
     // ----- Mi lista -----
-    private fun favs(): JSONObject =
-        try { JSONObject(p.getString("favs", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+    private fun favs() = read("favs")
 
     private fun favKey(i: Item) = if (i.kind == Kind.SERIES) "series:${i.id}" else i.url
 
-    fun isFav(i: Item) = favs().has(favKey(i))
+    fun isFav(i: Item) = live(favs().optJSONObject(favKey(i))) != null
 
     /** Añade o quita de Mi lista. Devuelve true si ahora está en la lista. */
     fun toggleFav(i: Item): Boolean {
         val all = favs()
         val k = favKey(i)
-        val now = if (all.has(k)) {
-            all.remove(k); false
+        val now = if (live(all.optJSONObject(k)) != null) {
+            all.put(k, JSONObject().put("deleted", true).put("t", System.currentTimeMillis())); false
         } else {
             all.put(k, JSONObject().put("name", i.name).put("url", i.url).put("logo", i.logo)
                 .put("kind", i.kind.name).put("id", i.id).put("ua", i.ua).put("ref", i.referer)
                 .put("t", System.currentTimeMillis()))
             true
         }
-        p.edit().putString("favs", all.toString()).apply()
+        write("favs", all)
         return now
     }
 
     fun favorites(): List<Item> {
         val all = favs()
         return all.keys().asSequence().mapNotNull { k ->
-            val o = all.optJSONObject(k) ?: return@mapNotNull null
+            val o = live(all.optJSONObject(k)) ?: return@mapNotNull null
             val kind = try { Kind.valueOf(o.optString("kind")) } catch (e: Exception) { Kind.MOVIE }
             Item(o.optString("name"), o.optString("url"), o.optString("logo"), kind = kind, id = o.optString("id"),
                 ua = o.optString("ua"), referer = o.optString("ref")) to o.optLong("t")
@@ -145,7 +183,7 @@ class Store(ctx: Context) {
     fun continueList(): List<Item> {
         val all = progress()
         return all.keys().asSequence().mapNotNull { url ->
-            val o = all.optJSONObject(url) ?: return@mapNotNull null
+            val o = live(all.optJSONObject(url)) ?: return@mapNotNull null
             val kind = try { Kind.valueOf(o.optString("kind", "MOVIE")) } catch (e: Exception) { Kind.MOVIE }
             val min = o.optLong("pos") / 60_000
             val total = o.optLong("dur") / 60_000
@@ -154,6 +192,30 @@ class Store(ctx: Context) {
                 sub = if (total > 0) "Vas por el min $min de $total" else "Vas por el min $min",
                 progress = if (dur > 0) (o.optLong("pos") * 100 / dur).toInt() else -1) to o.optLong("t")
         }.sortedByDescending { it.second }.map { it.first }.take(40).toList()
+    }
+
+    // ----- Sincronización -----
+
+    /** Datos del perfil actual para subir a la nube. */
+    fun exportData(profile: String = profileId): JSONObject =
+        JSONObject().put("favs", read("favs", profile)).put("progress", read("progress", profile))
+
+    /** Mezcla lo que viene de la nube: para cada elemento gana el cambio más reciente. */
+    fun mergeRemote(data: JSONObject) {
+        for (base in listOf("favs", "progress")) {
+            val remote = data.optJSONObject(base) ?: continue
+            val local = read(base)
+            var changed = false
+            for (k in remote.keys()) {
+                val r = remote.optJSONObject(k) ?: continue
+                val l = local.optJSONObject(k)
+                if (l == null || r.optLong("t") > l.optLong("t")) {
+                    local.put(k, r)
+                    changed = true
+                }
+            }
+            if (changed) write(base, local, notify = false)
+        }
     }
 }
 

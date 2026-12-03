@@ -34,6 +34,7 @@
             android:windowSoftInputMode="adjustPan" />
 
         <activity android:name=".DetailActivity" android:exported="false" />
+        <activity android:name=".ProfilesActivity" android:exported="false" />
         <activity android:name=".SearchActivity" android:exported="false" />
 
         <activity

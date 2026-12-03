@@ -6,7 +6,7 @@
     <LinearLayout android:layout_width="0dp" android:layout_weight="1"
         android:layout_height="wrap_content" android:orientation="vertical">
 
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        <TextView android:id="@+id/setupTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="Añade tu lista desde el móvil" android:textColor="#FFFFFFFF"
             android:textSize="30sp" android:textStyle="bold" />
 
@@ -18,9 +18,13 @@
             android:layout_height="wrap_content" android:paddingTop="12dp"
             android:textColor="#FF6FA0FF" android:textSize="32sp" android:textStyle="bold" />
 
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        <TextView android:id="@+id/step3" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:paddingTop="12dp" android:textColor="#FFC9D3DD" android:textSize="18sp"
             android:text="3. Pega tu lista m3u o tus datos Xtream y pulsa Guardar." />
+
+        <TextView android:id="@+id/setupStatus" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:paddingTop="16dp"
+            android:textColor="#FF22C27A" android:textSize="18sp" android:visibility="gone" />
 
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:paddingTop="32dp" android:textColor="#FF9AA7B4" android:textSize="15sp"
