@@ -1,0 +1,15 @@
+# SalTV
+
+Reproductor de listas m3u / Xtream para Fire TV y Android TV. No incluye canales ni contenido: cada usuario carga su propia lista.
+
+## Qué hace
+- Lee listas m3u y cuentas Xtream (TV en directo, películas y series).
+- Añades la lista desde el móvil: la tele muestra un QR y una dirección; la abres en el móvil, pegas la lista y pulsas Guardar.
+- Guarda por dónde vas en películas y episodios y continúa en ese punto ("Seguir viendo").
+- Series: pasa sola al siguiente episodio.
+- En directo: arriba/abajo cambia de canal. En películas: izquierda/derecha retrocede 10 s / avanza 30 s.
+
+## Instalar en el Fire Stick
+1. Cada vez que se sube un cambio a GitHub, se compila solo (pestaña Actions).
+2. El APK queda en: `https://github.com/USUARIO/saltv/releases/latest/download/saltv.apk`
+3. En el Fire Stick, abre Downloader, escribe esa dirección e instala.
