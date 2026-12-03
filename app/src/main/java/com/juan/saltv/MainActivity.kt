@@ -381,10 +381,10 @@ class MainActivity : AppCompatActivity() {
             h.row = r
             h.title.text = r.title
             h.fill(r)
-            if (r.data == null && !r.loading) load(r)
+            if (r.data == null && !r.loading) load(r, h)
         }
 
-        private fun load(r: Row) {
+        private fun load(r: Row, holder: RowVH) {
             r.loading = true
             lifecycleScope.launch {
                 val d = try {
@@ -398,11 +398,16 @@ class MainActivity : AppCompatActivity() {
                 }
                 r.data = d
                 r.loading = false
-                val idx = rows.indexOf(r)
-                if (idx >= 0) {
-                    val h = rowsView.findViewHolderForAdapterPosition(idx) as? RowVH
-                    if (h != null && h.row === r) h.fill(r)
-                    rowsView.post { tryFocus() }
+                // Los datos pueden llegar al instante (lista ya en memoria), incluso antes de que
+                // la fila esté colocada en pantalla: refrescamos en el siguiente fotograma.
+                rowsView.post {
+                    if (holder.row === r) holder.fill(r)
+                    val idx = rows.indexOf(r)
+                    if (idx >= 0) {
+                        val h = rowsView.findViewHolderForAdapterPosition(idx) as? RowVH
+                        if (h != null && h !== holder && h.row === r) h.fill(r)
+                        tryFocus()
+                    }
                 }
             }
         }
