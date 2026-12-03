@@ -23,15 +23,15 @@ jobs:
       - name: Compilar
         run: gradle assembleRelease --no-daemon
       - name: Preparar APK
-        run: cp app/build/outputs/apk/release/app-release.apk saltv.apk
+        run: cp app/build/outputs/apk/release/app-release.apk rockettv.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: saltv-apk
-          path: saltv.apk
+          name: rockettv-apk
+          path: rockettv.apk
       - name: Publicar versión
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: SalTV v${{ github.run_number }}
-          files: saltv.apk
+          name: Rocket TV v${{ github.run_number }}
+          files: rockettv.apk
           make_latest: true

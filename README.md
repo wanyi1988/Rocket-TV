@@ -1,4 +1,4 @@
-# SalTV
+# Rocket TV
 
 Reproductor de listas m3u / Xtream para Fire TV y Android TV. No incluye canales ni contenido: cada usuario carga su propia lista.
 
@@ -15,5 +15,5 @@ Reproductor de listas m3u / Xtream para Fire TV y Android TV. No incluye canales
 
 ## Instalar en el Fire Stick
 1. Cada vez que se sube un cambio a GitHub, se compila solo (pestaña Actions).
-2. El APK queda en: `https://github.com/USUARIO/saltv/releases/latest/download/saltv.apk`
+2. El APK queda en: `https://github.com/USUARIO/rockettv/releases/latest/download/rockettv.apk`
 3. En el Fire Stick, abre Downloader, escribe esa dirección e instala.

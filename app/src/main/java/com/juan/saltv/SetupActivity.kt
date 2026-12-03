@@ -112,8 +112,8 @@ button{width:100%;padding:15px;border:0;border-radius:10px;background:#2f6fed;co
 .err{background:#7a1f1f;padding:10px;border-radius:8px}
 .box{background:#1c232b;padding:16px;border-radius:14px;margin-top:12px}
 </style>"""
-        const val FORM = """<!doctype html><html><head><meta charset=utf-8>$STYLE<title>SalTV</title></head><body>
-<h1>Añadir lista a SalTV</h1>$MSG
+        const val FORM = """<!doctype html><html><head><meta charset=utf-8>$STYLE<title>Rocket TV</title></head><body>
+<h1>Añadir lista a Rocket TV</h1>$MSG
 <div class=box><h2>Lista m3u</h2>
 <form method=post><input type=hidden name=type value=m3u>
 <input name=url type=url placeholder="http://servidor.com/lista.m3u" required>
