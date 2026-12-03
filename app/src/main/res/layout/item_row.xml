@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:clipChildren="false" android:paddingBottom="8dp">
+    <TextView android:id="@+id/rowTitle" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textColor="#FFFFFFFF"
+        android:textSize="17sp" android:textStyle="bold" android:paddingStart="28dp"
+        android:paddingTop="6dp" android:maxLines="1" android:ellipsize="end" />
+    <TextView android:id="@+id/rowEmpty" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textColor="#FF65717D"
+        android:textSize="13sp" android:paddingStart="28dp" android:paddingTop="6dp"
+        android:visibility="gone" />
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/rowList"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:clipChildren="false" android:clipToPadding="false"
+        android:paddingStart="22dp" android:paddingEnd="40dp" />
+</LinearLayout>

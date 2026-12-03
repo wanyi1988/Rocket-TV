@@ -24,6 +24,7 @@ data class Item(
     val id: String = "",
     val extra: String = "",
     val sub: String = "",
+    val progress: Int = -1,
 )
 
 /** Fuente de contenido: una URL m3u o una cuenta Xtream. */
@@ -84,8 +85,10 @@ class Store(ctx: Context) {
             val kind = try { Kind.valueOf(o.optString("kind", "MOVIE")) } catch (e: Exception) { Kind.MOVIE }
             val min = o.optLong("pos") / 60_000
             val total = o.optLong("dur") / 60_000
+            val dur = o.optLong("dur")
             Item(o.optString("name"), url, o.optString("logo"), kind = kind,
-                sub = if (total > 0) "Vas por el min $min de $total" else "Vas por el min $min") to o.optLong("t")
+                sub = if (total > 0) "Vas por el min $min de $total" else "Vas por el min $min",
+                progress = if (dur > 0) (o.optLong("pos") * 100 / dur).toInt() else -1) to o.optLong("t")
         }.sortedByDescending { it.second }.map { it.first }.take(40).toList()
     }
 }
@@ -100,19 +103,27 @@ object Repo {
     private var m3uKey = ""
     private var m3uItems: List<Item>? = null
 
-    fun clear() { m3uKey = ""; m3uItems = null }
+    private val cache = HashMap<String, String>()
 
-    suspend fun fetch(url: String): String = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("el servidor respondió ${r.code}")
-            r.body?.string() ?: ""
+    fun clear() { m3uKey = ""; m3uItems = null; synchronized(cache) { cache.clear() } }
+
+    /** Descarga texto. Las respuestas de la API se guardan en memoria para no repetir peticiones. */
+    suspend fun fetch(url: String, keep: Boolean = true): String {
+        synchronized(cache) { cache[url] }?.let { return it }
+        val text = withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw IOException("el servidor respondió ${r.code}")
+                r.body?.string() ?: ""
+            }
         }
+        if (keep) synchronized(cache) { cache[url] = text }
+        return text
     }
 
     private suspend fun m3u(src: Source): List<Item> {
         m3uItems?.let { if (m3uKey == src.url) return it }
-        val text = fetch(src.url)
+        val text = fetch(src.url, keep = false)
         val list = withContext(Dispatchers.Default) { M3u.parse(text) }
         m3uKey = src.url; m3uItems = list
         return list
@@ -227,9 +238,9 @@ class Xtream(s: Source) {
             for (i in 0 until arr.length()) {
                 val e = arr.optJSONObject(i) ?: continue
                 val img = e.optJSONObject("info")?.str("movie_image").orEmpty().ifBlank { cover }
-                out.add(Item("T$season E${e.str("episode_num")} · ${e.str("title")}",
+                out.add(Item("E${e.str("episode_num")} · ${e.str("title")}",
                     "$base/series/$u/$pw/${e.str("id")}.${e.str("container_extension", "mp4")}",
-                    img, kind = Kind.EPISODE))
+                    img, group = "Temporada $season", kind = Kind.EPISODE))
             }
         }
         when (val eps = root.opt("episodes")) {

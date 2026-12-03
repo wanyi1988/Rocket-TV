@@ -5,32 +5,66 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+/**
+ * Pantalla principal estilo plataforma de streaming:
+ * menú a la izquierda, imagen grande arriba y filas de carátulas que se desplazan a los lados.
+ */
 class MainActivity : AppCompatActivity() {
 
-    private class Screen(val title: String, val dynamic: Boolean = false, val loader: suspend () -> List<Item>) {
+    class Row(
+        val title: String,
+        val wide: Boolean,
+        val isContinue: Boolean = false,
+        val loader: suspend () -> List<Item>,
+    ) {
         var data: List<Item>? = null
-        var focus = 0
+        var loading = false
+        var error = false
     }
 
-    private val stack = ArrayList<Screen>()
+    class Page(
+        val name: String,
+        val menu: Int,
+        val dynamic: Boolean = false,
+        val heroImage: String = "",
+        val loader: suspend () -> List<Row>,
+    ) {
+        var rows: List<Row>? = null
+        var focusRow = 0
+        val rowPos = HashMap<String, Int>()
+    }
+
+    private val stack = ArrayList<Page>()
     private lateinit var store: Store
-    private lateinit var titleView: TextView
+    private lateinit var menu: LinearLayout
+    private val menuViews = ArrayList<TextView>()
+    private lateinit var heroImg: ImageView
+    private lateinit var heroTitle: TextView
+    private lateinit var heroSub: TextView
     private lateinit var statusView: TextView
-    private lateinit var list: RecyclerView
-    private lateinit var adapter: CardAdapter
-    private var job: Job? = null
+    private lateinit var rowsView: RecyclerView
+    private lateinit var rowsAdapter: RowsAdapter
+    private var pageJob: Job? = null
+    private var pendingFocus = false
+
+    private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+    private fun src() = store.source ?: Source("m3u")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,107 +75,157 @@ class MainActivity : AppCompatActivity() {
             return
         }
         setContentView(R.layout.activity_main)
-        titleView = findViewById(R.id.title)
+        menu = findViewById(R.id.menu)
+        heroImg = findViewById(R.id.heroImg)
+        heroTitle = findViewById(R.id.heroTitle)
+        heroSub = findViewById(R.id.heroSub)
         statusView = findViewById(R.id.status)
-        list = findViewById(R.id.list)
-        adapter = CardAdapter { item, pos -> onClick(item, pos) }
-        list.layoutManager = GridLayoutManager(this, 5)
-        list.adapter = adapter
-        stack.add(homeScreen())
+        rowsView = findViewById(R.id.rows)
+
+        listOf("Inicio", "TV en directo", "Películas", "Series", "Cambiar lista").forEachIndexed { i, label ->
+            val tv = layoutInflater.inflate(R.layout.item_menu, menu, false) as TextView
+            tv.text = label
+            tv.setOnClickListener { onMenu(i) }
+            menu.addView(tv)
+            menuViews.add(tv)
+        }
+
+        rowsAdapter = RowsAdapter()
+        rowsView.layoutManager = LinearLayoutManager(this)
+        rowsView.adapter = rowsAdapter
+        rowsView.itemAnimator = null
+
+        open(homePage(), replace = true)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (stack.size > 1) {
-                    job?.cancel()
-                    stack.removeAt(stack.size - 1)
-                    show(stack.last())
-                } else finish()
+                when {
+                    stack.size > 1 -> {
+                        stack.removeAt(stack.size - 1)
+                        show(stack.last())
+                    }
+                    rowsView.hasFocus() -> menuViews[stack.last().menu].requestFocus()
+                    else -> finish()
+                }
             }
         })
     }
 
     override fun onResume() {
         super.onResume()
-        val top = stack.lastOrNull() ?: return
-        if (top.dynamic || top.data == null) show(top)
-    }
-
-    private fun src() = store.source ?: Source("m3u")
-
-    private fun homeScreen() = Screen("Inicio", dynamic = true) {
-        val l = ArrayList<Item>()
-        if (store.continueList().isNotEmpty()) l.add(Item("Seguir viendo", kind = Kind.FOLDER, id = "continue"))
-        l.add(Item("TV en directo", kind = Kind.FOLDER, id = "section", extra = Kind.LIVE.name))
-        l.add(Item("Películas", kind = Kind.FOLDER, id = "section", extra = Kind.MOVIE.name))
-        l.add(Item("Series", kind = Kind.FOLDER, id = "section", extra = Kind.SERIES.name))
-        l.add(Item("Cambiar lista", kind = Kind.FOLDER, id = "setup"))
-        l
-    }
-
-    private fun push(s: Screen, fromPos: Int) {
-        stack.lastOrNull()?.focus = fromPos
-        stack.add(s)
-        show(s)
-    }
-
-    private fun onClick(item: Item, pos: Int) {
-        val current = stack.last()
-        when {
-            item.kind == Kind.FOLDER && item.id == "setup" ->
-                startActivity(Intent(this, SetupActivity::class.java))
-            item.kind == Kind.FOLDER && item.id == "continue" ->
-                push(Screen("Seguir viendo", dynamic = true) { store.continueList() }, pos)
-            item.kind == Kind.FOLDER && item.id == "section" -> {
-                val k = Kind.valueOf(item.extra)
-                push(Screen(item.name) { Repo.categories(src(), k) }, pos)
-            }
-            item.kind == Kind.FOLDER -> {
-                val k = Kind.valueOf(item.extra)
-                push(Screen(item.name) { Repo.items(src(), k, item.id) }, pos)
-            }
-            item.kind == Kind.SERIES ->
-                push(Screen(item.name) { Repo.episodes(src(), item.id) }, pos)
-            else -> {
-                current.focus = pos
-                val playable = (current.data ?: listOf(item)).filter { it.kind != Kind.FOLDER && it.kind != Kind.SERIES }
-                Session.items = playable
-                Session.index = playable.indexOf(item).coerceAtLeast(0)
-                Session.autoNext = item.kind == Kind.EPISODE && !current.dynamic
-                startActivity(Intent(this, PlayerActivity::class.java))
-            }
+        val p = stack.lastOrNull() ?: return
+        if (p.dynamic && p.rows != null) {
+            p.rows = null
+            show(p)
         }
     }
 
-    private fun show(s: Screen) {
-        job?.cancel()
-        titleView.text = stack.joinToString("  ›  ") { it.title }
-        val cached = s.data
-        if (cached != null && !s.dynamic) {
-            display(s, cached)
+    // ---------- Páginas ----------
+
+    private fun onMenu(i: Int) {
+        when (i) {
+            0 -> open(homePage(), true)
+            1 -> open(sectionPage("TV en directo", 1, Kind.LIVE), true)
+            2 -> open(sectionPage("Películas", 2, Kind.MOVIE), true)
+            3 -> open(sectionPage("Series", 3, Kind.SERIES), true)
+            4 -> startActivity(Intent(this, SetupActivity::class.java))
+        }
+    }
+
+    private fun homePage() = Page("Inicio", 0, dynamic = true) {
+        val src = src()
+        val rows = ArrayList<Row>()
+        val cont = store.continueList()
+        if (cont.isNotEmpty()) {
+            rows.add(Row("Seguir viendo", wide = false, isContinue = true) { store.continueList() }.also { it.data = cont })
+        }
+        for ((kind, label) in listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "TV en directo")) {
+            val cats = try { Repo.categories(src, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            cats.take(4).forEach { c ->
+                rows.add(Row("$label · ${c.name}", wide = kind == Kind.LIVE) { Repo.items(src, kind, c.id) })
+            }
+        }
+        rows
+    }
+
+    private fun sectionPage(name: String, menuIndex: Int, kind: Kind) = Page(name, menuIndex) {
+        val src = src()
+        Repo.categories(src, kind).map { c ->
+            Row(c.name, wide = kind == Kind.LIVE) { Repo.items(src, kind, c.id) }
+        }
+    }
+
+    private fun seriesPage(series: Item) = Page(series.name, 3, heroImage = series.logo) {
+        Repo.episodes(src(), series.id).groupBy { it.group }.map { (season, eps) ->
+            Row(season, wide = true) { eps }.also { it.data = eps }
+        }
+    }
+
+    private fun open(p: Page, replace: Boolean) {
+        if (replace) stack.clear()
+        stack.add(p)
+        show(p)
+    }
+
+    private fun show(p: Page) {
+        pageJob?.cancel()
+        menuViews.forEachIndexed { i, v -> v.isSelected = i == p.menu }
+        setHero(p.name, "", p.heroImage, false)
+        pendingFocus = true
+        val cached = p.rows
+        if (cached != null && !p.dynamic) {
+            display(p, cached)
             return
         }
-        adapter.submit(emptyList())
+        rowsAdapter.submit(emptyList())
         status("Cargando…")
-        job = lifecycleScope.launch {
+        pageJob = lifecycleScope.launch {
             try {
-                val d = s.loader()
-                s.data = d
-                display(s, d)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+                val r = p.loader()
+                p.rows = r
+                display(p, r)
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                status("No se pudo cargar: ${e.message ?: "error de conexión"}. Pulsa Atrás y vuelve a intentarlo.")
+                status("No se pudo cargar: ${e.message ?: "error de conexión"}")
+                menuViews[p.menu].requestFocus()
             }
         }
     }
 
-    private fun display(s: Screen, d: List<Item>) {
-        adapter.submit(d)
-        status(if (d.isEmpty()) "No hay nada aquí." else null)
-        val f = s.focus.coerceIn(0, (d.size - 1).coerceAtLeast(0))
-        list.post {
-            list.scrollToPosition(f)
-            list.post { list.findViewHolderForAdapterPosition(f)?.itemView?.requestFocus() }
+    private fun display(p: Page, rows: List<Row>) {
+        status(if (rows.isEmpty()) "No hay nada aquí." else null)
+        rowsAdapter.submit(rows)
+        if (rows.isNotEmpty()) rowsView.scrollToPosition(p.focusRow.coerceIn(0, rows.size - 1))
+        if (!rowsView.hasFocus() && !menu.hasFocus()) menuViews[p.menu].requestFocus()
+        rowsView.post { tryFocus() }
+    }
+
+    /** Pone el foco en la carátula donde estabas (o la primera) cuando la fila ya está cargada. */
+    private fun tryFocus() {
+        if (!pendingFocus) return
+        val p = stack.lastOrNull() ?: return
+        val holder = rowsView.findViewHolderForAdapterPosition(p.focusRow) as? RowsAdapter.RowVH ?: return
+        val row = holder.row ?: return
+        val data = row.data ?: return
+        if (data.isEmpty()) return
+        val pos = (p.rowPos[row.title] ?: 0).coerceIn(0, data.size - 1)
+        holder.list.scrollToPosition(pos)
+        holder.list.post {
+            val v = holder.list.findViewHolderForAdapterPosition(pos)?.itemView
+            if (v != null && v.requestFocus()) pendingFocus = false
+        }
+    }
+
+    private fun setHero(title: String, sub: String, image: String, fit: Boolean) {
+        heroTitle.text = title
+        heroSub.text = sub
+        if (image.isBlank()) {
+            heroImg.dispose()
+            heroImg.setImageDrawable(null)
+        } else {
+            heroImg.scaleType = if (fit) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+            heroImg.load(image) { crossfade(250) }
         }
     }
 
@@ -149,49 +233,177 @@ class MainActivity : AppCompatActivity() {
         statusView.text = text ?: ""
         statusView.visibility = if (text == null) View.GONE else View.VISIBLE
     }
-}
 
-class CardAdapter(private val onClick: (Item, Int) -> Unit) : RecyclerView.Adapter<CardAdapter.VH>() {
-    private var items: List<Item> = emptyList()
+    // ---------- Acciones de las carátulas ----------
 
-    fun submit(l: List<Item>) {
-        items = l
-        notifyDataSetChanged()
+    private fun remember(row: Row, pos: Int) {
+        val p = stack.lastOrNull() ?: return
+        val idx = rowsAdapter.rows.indexOf(row)
+        if (idx >= 0) p.focusRow = idx
+        p.rowPos[row.title] = pos
     }
 
-    class VH(v: View) : RecyclerView.ViewHolder(v) {
-        val img: ImageView = v.findViewById(R.id.img)
-        val name: TextView = v.findViewById(R.id.name)
-        val sub: TextView = v.findViewById(R.id.sub)
+    private fun onCardFocus(row: Row, item: Item, pos: Int) {
+        remember(row, pos)
+        setHero(item.name, item.sub.ifBlank { row.title }, item.logo, item.kind == Kind.LIVE)
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_card, parent, false)
-        v.setOnFocusChangeListener { view, focused ->
-            val s = if (focused) 1.07f else 1f
-            view.animate().scaleX(s).scaleY(s).setDuration(120).start()
+    private fun onCardClick(row: Row, item: Item, pos: Int) {
+        remember(row, pos)
+        if (item.kind == Kind.SERIES) {
+            open(seriesPage(item), replace = false)
+            return
         }
-        return VH(v)
+        val playable = (row.data ?: listOf(item)).filter { it.kind != Kind.FOLDER && it.kind != Kind.SERIES }
+        Session.items = playable
+        Session.index = playable.indexOf(item).coerceAtLeast(0)
+        Session.autoNext = item.kind == Kind.EPISODE && !row.isContinue
+        startActivity(Intent(this, PlayerActivity::class.java))
     }
 
-    override fun getItemCount() = items.size
+    // ---------- Adaptadores ----------
 
-    override fun onBindViewHolder(h: VH, position: Int) {
-        val it = items[position]
-        h.name.text = it.name
-        h.sub.text = it.sub
-        h.sub.visibility = if (it.sub.isBlank()) View.GONE else View.VISIBLE
-        if (it.logo.isNotBlank()) {
-            h.img.visibility = View.VISIBLE
-            h.img.load(it.logo) { crossfade(false) }
-        } else {
-            h.img.dispose()
-            h.img.setImageDrawable(null)
-            h.img.visibility = View.GONE
+    inner class RowsAdapter : RecyclerView.Adapter<RowsAdapter.RowVH>() {
+        var rows: List<Row> = emptyList()
+        private val pool = RecyclerView.RecycledViewPool()
+
+        fun submit(l: List<Row>) {
+            rows = l
+            notifyDataSetChanged()
         }
-        h.itemView.setOnClickListener { _ ->
-            val p = h.bindingAdapterPosition
-            if (p != RecyclerView.NO_POSITION) onClick(items[p], p)
+
+        inner class RowVH(v: View) : RecyclerView.ViewHolder(v) {
+            val title: TextView = v.findViewById(R.id.rowTitle)
+            val empty: TextView = v.findViewById(R.id.rowEmpty)
+            val list: RecyclerView = v.findViewById(R.id.rowList)
+            val adapter = PosterAdapter()
+            var row: Row? = null
+
+            init {
+                list.layoutManager = LinearLayoutManager(v.context, LinearLayoutManager.HORIZONTAL, false)
+                list.adapter = adapter
+                list.itemAnimator = null
+                list.setRecycledViewPool(pool)
+            }
+
+            fun fill(r: Row) {
+                adapter.bind(r, r.data ?: emptyList())
+                val d = r.data
+                when {
+                    d == null -> { empty.text = "Cargando…"; empty.visibility = View.VISIBLE }
+                    d.isEmpty() -> {
+                        empty.text = if (r.error) "No se pudo cargar" else "Sin contenido"
+                        empty.visibility = View.VISIBLE
+                    }
+                    else -> empty.visibility = View.GONE
+                }
+            }
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowVH =
+            RowVH(LayoutInflater.from(parent.context).inflate(R.layout.item_row, parent, false))
+
+        override fun getItemCount() = rows.size
+
+        override fun onBindViewHolder(h: RowVH, position: Int) {
+            val r = rows[position]
+            h.row = r
+            h.title.text = r.title
+            h.fill(r)
+            if (r.data == null && !r.loading) load(r)
+        }
+
+        private fun load(r: Row) {
+            r.loading = true
+            lifecycleScope.launch {
+                val d = try {
+                    r.loader()
+                } catch (e: CancellationException) {
+                    r.loading = false
+                    throw e
+                } catch (e: Exception) {
+                    r.error = true
+                    emptyList()
+                }
+                r.data = d
+                r.loading = false
+                val idx = rows.indexOf(r)
+                if (idx >= 0) {
+                    val h = rowsView.findViewHolderForAdapterPosition(idx) as? RowVH
+                    if (h != null && h.row === r) h.fill(r)
+                    rowsView.post { tryFocus() }
+                }
+            }
+        }
+    }
+
+    inner class PosterAdapter : RecyclerView.Adapter<PosterAdapter.VH>() {
+        private var row: Row? = null
+        private var items: List<Item> = emptyList()
+
+        fun bind(r: Row, l: List<Item>) {
+            row = r
+            items = l
+            notifyDataSetChanged()
+        }
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val frame: FrameLayout = v.findViewById(R.id.frame)
+            val img: ImageView = v.findViewById(R.id.img)
+            val fallback: TextView = v.findViewById(R.id.fallback)
+            val prog: ProgressBar = v.findViewById(R.id.prog)
+            val name: TextView = v.findViewById(R.id.name)
+        }
+
+        override fun getItemViewType(position: Int) = if (row?.wide == true) 1 else 0
+
+        override fun getItemCount() = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val v = LayoutInflater.from(parent.context).inflate(R.layout.item_poster, parent, false)
+            val h = VH(v)
+            val w = if (viewType == 1) dp(190) else dp(105)
+            val ht = if (viewType == 1) dp(107) else dp(158)
+            h.frame.layoutParams = h.frame.layoutParams.apply { width = w; height = ht }
+            h.name.layoutParams = h.name.layoutParams.apply { width = w }
+
+            v.setOnFocusChangeListener { view, focused ->
+                val s = if (focused) 1.08f else 1f
+                view.animate().scaleX(s).scaleY(s).setDuration(130).start()
+                val p = h.bindingAdapterPosition
+                val r = row
+                if (focused && r != null && p != RecyclerView.NO_POSITION && p < items.size) onCardFocus(r, items[p], p)
+            }
+            v.setOnClickListener {
+                val p = h.bindingAdapterPosition
+                val r = row
+                if (r != null && p != RecyclerView.NO_POSITION && p < items.size) onCardClick(r, items[p], p)
+            }
+            return h
+        }
+
+        override fun onBindViewHolder(h: VH, position: Int) {
+            val it = items[position]
+            h.fallback.text = it.name
+            h.fallback.visibility = View.VISIBLE
+            h.name.text = it.name
+            if (it.logo.isNotBlank()) {
+                val live = it.kind == Kind.LIVE
+                h.img.scaleType = if (live) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+                val pad = if (live) dp(14) else 0
+                h.img.setPadding(pad, pad, pad, pad)
+                h.img.load(it.logo) {
+                    crossfade(false)
+                    listener(onSuccess = { _, _ -> h.fallback.visibility = View.INVISIBLE })
+                }
+            } else {
+                h.img.dispose()
+                h.img.setImageDrawable(null)
+            }
+            if (it.progress in 0..100) {
+                h.prog.visibility = View.VISIBLE
+                h.prog.progress = it.progress
+            } else h.prog.visibility = View.GONE
         }
     }
 }
