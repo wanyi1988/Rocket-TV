@@ -26,6 +26,9 @@ data class Item(
     val sub: String = "",
     val progress: Int = -1,
     val added: Long = 0,
+    /** Cabeceras propias del canal (de #EXTVLCOPT o de "url|User-Agent=..."). */
+    val ua: String = "",
+    val referer: String = "",
 )
 
 /** Datos de la ficha (vienen de la cuenta Xtream; las listas m3u no los traen). */
@@ -116,7 +119,8 @@ class Store(ctx: Context) {
             all.remove(k); false
         } else {
             all.put(k, JSONObject().put("name", i.name).put("url", i.url).put("logo", i.logo)
-                .put("kind", i.kind.name).put("id", i.id).put("t", System.currentTimeMillis()))
+                .put("kind", i.kind.name).put("id", i.id).put("ua", i.ua).put("ref", i.referer)
+                .put("t", System.currentTimeMillis()))
             true
         }
         p.edit().putString("favs", all.toString()).apply()
@@ -128,7 +132,8 @@ class Store(ctx: Context) {
         return all.keys().asSequence().mapNotNull { k ->
             val o = all.optJSONObject(k) ?: return@mapNotNull null
             val kind = try { Kind.valueOf(o.optString("kind")) } catch (e: Exception) { Kind.MOVIE }
-            Item(o.optString("name"), o.optString("url"), o.optString("logo"), kind = kind, id = o.optString("id")) to o.optLong("t")
+            Item(o.optString("name"), o.optString("url"), o.optString("logo"), kind = kind, id = o.optString("id"),
+                ua = o.optString("ua"), referer = o.optString("ref")) to o.optLong("t")
         }.sortedByDescending { it.second }.map { it.first }.toList()
     }
 
@@ -248,6 +253,7 @@ object M3u {
     fun parse(text: String): List<Item> {
         val out = ArrayList<Item>()
         var name = ""; var logo = ""; var group = "Otros"; var pending = false
+        var ua = ""; var ref = ""
         for (raw in text.lineSequence()) {
             val line = raw.trim()
             when {
@@ -256,7 +262,18 @@ object M3u {
                     name = if (comma >= 0) line.substring(comma + 1).trim() else ""
                     logo = attr(line, "tvg-logo")
                     group = attr(line, "group-title").ifBlank { "Otros" }
+                    ua = attr(line, "http-user-agent").ifBlank { attr(line, "user-agent") }
+                    ref = attr(line, "http-referrer").ifBlank { attr(line, "http-referer") }
                     pending = true
+                }
+                line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
+                    val opt = line.substringAfter(':')
+                    val key = opt.substringBefore('=').trim().lowercase()
+                    val value = opt.substringAfter('=', "").trim()
+                    when (key) {
+                        "http-user-agent" -> ua = value
+                        "http-referrer", "http-referer" -> ref = value
+                    }
                 }
                 line.startsWith("#EXTGRP:") -> group = line.removePrefix("#EXTGRP:").trim().ifBlank { group }
                 line.isNotEmpty() && !line.startsWith("#") && pending -> {
@@ -265,8 +282,21 @@ object M3u {
                         line.contains("/series/") -> Kind.EPISODE
                         else -> Kind.LIVE
                     }
-                    out.add(Item(name.ifBlank { line }, line, logo, group, kind))
-                    pending = false
+                    // Formato "url|User-Agent=...&Referer=..." (Kodi)
+                    var url = line
+                    if (line.contains('|')) {
+                        url = line.substringBefore('|')
+                        line.substringAfter('|').split('&').forEach { kv ->
+                            val k = kv.substringBefore('=').trim().lowercase()
+                            val v = java.net.URLDecoder.decode(kv.substringAfter('=', ""), "UTF-8")
+                            when (k) {
+                                "user-agent" -> ua = v
+                                "referer", "referrer" -> ref = v
+                            }
+                        }
+                    }
+                    out.add(Item(name.ifBlank { url }, url, logo, group, kind, ua = ua, referer = ref))
+                    pending = false; ua = ""; ref = ""
                 }
             }
         }

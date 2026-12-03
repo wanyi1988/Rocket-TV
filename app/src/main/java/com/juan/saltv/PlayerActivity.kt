@@ -26,6 +26,7 @@ class PlayerActivity : AppCompatActivity() {
     private var index = 0
     private var triedHls = false
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var http: DefaultHttpDataSource.Factory
 
     private val saver = object : Runnable {
         override fun run() {
@@ -48,7 +49,7 @@ class PlayerActivity : AppCompatActivity() {
         view.keepScreenOn = true
         setContentView(view)
 
-        val http = DefaultHttpDataSource.Factory()
+        http = DefaultHttpDataSource.Factory()
             .setUserAgent(USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
@@ -90,6 +91,7 @@ class PlayerActivity : AppCompatActivity() {
         index = i
         triedHls = false
         val it = current ?: return
+        applyHeaders(it)
         val start = if (it.kind == Kind.LIVE || Session.startOver) 0L else store.position(it.url)
         Session.startOver = false
         player.setMediaItem(MediaItem.fromUri(it.url), start)
@@ -97,6 +99,18 @@ class PlayerActivity : AppCompatActivity() {
         player.playWhenReady = true
         val msg = if (start > 0) "${it.name}\nSigues en el min ${start / 60_000}" else it.name
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Cada canal puede pedir su propio User-Agent y Referer. */
+    private fun applyHeaders(it: Item) {
+        http.setUserAgent(it.ua.ifBlank { USER_AGENT })
+        val props = HashMap<String, String>()
+        if (it.referer.isNotBlank()) {
+            props["Referer"] = it.referer
+            val origin = Regex("^(https?://[^/]+)").find(it.referer)?.value
+            if (origin != null) props["Origin"] = origin
+        }
+        http.setDefaultRequestProperties(props)
     }
 
     private fun save() {
