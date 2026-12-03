@@ -17,6 +17,7 @@ Reproductor de listas m3u / Xtream para Fire TV y Android TV. No incluye canales
 - Errores claros (canal bloqueado, enlace caído, sin internet…).
 - En directo: OK abre la lista de canales, ← vuelve al último canal.
 - Botón Menú del mando: temporizador de apagado, audio y subtítulos.
+- Cuenta en la nube (Supabase) con perfiles estilo Netflix: la lista, Mi lista y "Seguir viendo" se recuperan en cualquier Fire Stick.
 
 ## Instalar en el Fire Stick
 1. Cada vez que se sube un cambio a GitHub, se compila solo (pestaña Actions).
