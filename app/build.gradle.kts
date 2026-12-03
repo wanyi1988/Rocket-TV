@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -7,7 +9,7 @@ val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 // Datos públicos del proyecto de Supabase (la clave "anon" está pensada para ir dentro de la app;
 // los datos de cada usuario los protege la base de datos con sus reglas de acceso).
-val cloud = java.util.Properties().apply {
+val cloud = Properties().apply {
     val f = file("cloud.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
