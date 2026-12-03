@@ -7,7 +7,11 @@ Reproductor de listas m3u / Xtream para Fire TV y Android TV. No incluye canales
 - Añades la lista desde el móvil: la tele muestra un QR y una dirección; la abres en el móvil, pegas la lista y pulsas Guardar.
 - Guarda por dónde vas en películas y episodios y continúa en ese punto ("Seguir viendo").
 - Series: pasa sola al siguiente episodio.
-- En directo: arriba/abajo cambia de canal. En películas: izquierda/derecha retrocede 10 s / avanza 30 s.
+- En directo: arriba/abajo cambia de canal. En películas: izquierda/derecha retrocede/avanza 10 s.
+- Buscador con teclado propio y resultados mientras escribes.
+- Ficha de cada película o serie: sinopsis, año, género, reparto, temporadas y "Más como esto".
+- Mi lista (favoritos) y "Añadidos recientemente" (cuentas Xtream).
+- Audio y subtítulos desde la barra del reproductor.
 
 ## Instalar en el Fire Stick
 1. Cada vez que se sube un cambio a GitHub, se compila solo (pestaña Actions).

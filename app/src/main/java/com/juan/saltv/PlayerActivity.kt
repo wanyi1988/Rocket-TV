@@ -56,9 +56,12 @@ class PlayerActivity : AppCompatActivity() {
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(30_000)
+            .setSeekForwardIncrementMs(10_000)
             .build()
         view.player = player
+        view.setShowSubtitleButton(true)
+        view.setShowNextButton(false)
+        view.setShowPreviousButton(false)
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -87,7 +90,8 @@ class PlayerActivity : AppCompatActivity() {
         index = i
         triedHls = false
         val it = current ?: return
-        val start = if (it.kind == Kind.LIVE) 0L else store.position(it.url)
+        val start = if (it.kind == Kind.LIVE || Session.startOver) 0L else store.position(it.url)
+        Session.startOver = false
         player.setMediaItem(MediaItem.fromUri(it.url), start)
         player.prepare()
         player.playWhenReady = true

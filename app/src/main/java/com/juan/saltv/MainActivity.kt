@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
         statusView = findViewById(R.id.status)
         rowsView = findViewById(R.id.rows)
 
-        listOf("Inicio", "TV en directo", "Películas", "Series", "Cambiar lista").forEachIndexed { i, label ->
+        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", "Cambiar lista").forEachIndexed { i, label ->
             val tv = layoutInflater.inflate(R.layout.item_menu, menu, false) as TextView
             tv.text = label
             tv.setOnClickListener { onMenu(i) }
@@ -124,21 +124,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun onMenu(i: Int) {
         when (i) {
-            0 -> open(homePage(), true)
-            1 -> open(sectionPage("TV en directo", 1, Kind.LIVE), true)
-            2 -> open(sectionPage("Películas", 2, Kind.MOVIE), true)
-            3 -> open(sectionPage("Series", 3, Kind.SERIES), true)
-            4 -> startActivity(Intent(this, SetupActivity::class.java))
+            0 -> startActivity(Intent(this, SearchActivity::class.java))
+            1 -> open(homePage(), true)
+            2 -> open(sectionPage("TV en directo", 2, Kind.LIVE), true)
+            3 -> open(sectionPage("Películas", 3, Kind.MOVIE), true)
+            4 -> open(sectionPage("Series", 4, Kind.SERIES), true)
+            5 -> open(myListPage(), true)
+            6 -> startActivity(Intent(this, SetupActivity::class.java))
         }
     }
 
-    private fun homePage() = Page("Inicio", 0, dynamic = true) {
+    private fun homePage() = Page("Inicio", 1, dynamic = true) {
         val src = src()
         val rows = ArrayList<Row>()
         val cont = store.continueList()
         if (cont.isNotEmpty()) {
             rows.add(Row("Seguir viendo", wide = false, isContinue = true) { store.continueList() }.also { it.data = cont })
         }
+        val favs = store.favorites()
+        if (favs.isNotEmpty()) rows.add(Row("Mi lista", wide = false) { favs }.also { it.data = favs })
+        val recent = try { Repo.recent(src) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+        if (recent.isNotEmpty()) rows.add(Row("Añadidos recientemente", wide = false) { recent }.also { it.data = recent })
         for ((kind, label) in listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "TV en directo")) {
             val cats = try { Repo.categories(src, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
             cats.take(4).forEach { c ->
@@ -155,9 +161,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun seriesPage(series: Item) = Page(series.name, 3, heroImage = series.logo) {
-        Repo.episodes(src(), series.id).groupBy { it.group }.map { (season, eps) ->
-            Row(season, wide = true) { eps }.also { it.data = eps }
+    private fun myListPage() = Page("Mi lista", 5, dynamic = true) {
+        val favs = store.favorites()
+        listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "Canales").mapNotNull { (k, label) ->
+            val l = favs.filter { it.kind == k }
+            if (l.isEmpty()) null else Row(label, wide = k == Kind.LIVE) { l }.also { it.data = l }
         }
     }
 
@@ -194,7 +202,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun display(p: Page, rows: List<Row>) {
-        status(if (rows.isEmpty()) "No hay nada aquí." else null)
+        status(if (rows.isEmpty()) (if (p.menu == 5) "Aún no tienes nada en Mi lista. Ábrelo desde la ficha de una película o serie." else "No hay nada aquí.") else null)
         rowsAdapter.submit(rows)
         if (rows.isNotEmpty()) rowsView.scrollToPosition(p.focusRow.coerceIn(0, rows.size - 1))
         if (!rowsView.hasFocus() && !menu.hasFocus()) menuViews[p.menu].requestFocus()
@@ -250,15 +258,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun onCardClick(row: Row, item: Item, pos: Int) {
         remember(row, pos)
-        if (item.kind == Kind.SERIES) {
-            open(seriesPage(item), replace = false)
-            return
-        }
-        val playable = (row.data ?: listOf(item)).filter { it.kind != Kind.FOLDER && it.kind != Kind.SERIES }
-        Session.items = playable
-        Session.index = playable.indexOf(item).coerceAtLeast(0)
-        Session.autoNext = item.kind == Kind.EPISODE && !row.isContinue
-        startActivity(Intent(this, PlayerActivity::class.java))
+        val siblings = row.data ?: listOf(item)
+        if (row.isContinue) Nav.play(this, siblings, item, autoNext = false)
+        else Nav.open(this, item, siblings)
     }
 
     // ---------- Adaptadores ----------

@@ -25,6 +25,19 @@ data class Item(
     val extra: String = "",
     val sub: String = "",
     val progress: Int = -1,
+    val added: Long = 0,
+)
+
+/** Datos de la ficha (vienen de la cuenta Xtream; las listas m3u no los traen). */
+data class Details(
+    val plot: String = "",
+    val year: String = "",
+    val genre: String = "",
+    val duration: String = "",
+    val cast: String = "",
+    val director: String = "",
+    val backdrop: String = "",
+    val rating: String = "",
 )
 
 /** Fuente de contenido: una URL m3u o una cuenta Xtream. */
@@ -41,6 +54,9 @@ object Session {
     var items: List<Item> = emptyList()
     var index: Int = 0
     var autoNext: Boolean = false
+    var startOver: Boolean = false
+    var detailItem: Item? = null
+    var related: List<Item> = emptyList()
 }
 
 class Store(ctx: Context) {
@@ -78,6 +94,44 @@ class Store(ctx: Context) {
         p.edit().putString("progress", all.toString()).apply()
     }
 
+    fun percent(url: String): Int {
+        val o = progress().optJSONObject(url) ?: return -1
+        val dur = o.optLong("dur")
+        return if (dur > 0) (o.optLong("pos") * 100 / dur).toInt() else -1
+    }
+
+    // ----- Mi lista -----
+    private fun favs(): JSONObject =
+        try { JSONObject(p.getString("favs", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+
+    private fun favKey(i: Item) = if (i.kind == Kind.SERIES) "series:${i.id}" else i.url
+
+    fun isFav(i: Item) = favs().has(favKey(i))
+
+    /** Añade o quita de Mi lista. Devuelve true si ahora está en la lista. */
+    fun toggleFav(i: Item): Boolean {
+        val all = favs()
+        val k = favKey(i)
+        val now = if (all.has(k)) {
+            all.remove(k); false
+        } else {
+            all.put(k, JSONObject().put("name", i.name).put("url", i.url).put("logo", i.logo)
+                .put("kind", i.kind.name).put("id", i.id).put("t", System.currentTimeMillis()))
+            true
+        }
+        p.edit().putString("favs", all.toString()).apply()
+        return now
+    }
+
+    fun favorites(): List<Item> {
+        val all = favs()
+        return all.keys().asSequence().mapNotNull { k ->
+            val o = all.optJSONObject(k) ?: return@mapNotNull null
+            val kind = try { Kind.valueOf(o.optString("kind")) } catch (e: Exception) { Kind.MOVIE }
+            Item(o.optString("name"), o.optString("url"), o.optString("logo"), kind = kind, id = o.optString("id")) to o.optLong("t")
+        }.sortedByDescending { it.second }.map { it.first }.toList()
+    }
+
     fun continueList(): List<Item> {
         val all = progress()
         return all.keys().asSequence().mapNotNull { url ->
@@ -105,7 +159,9 @@ object Repo {
 
     private val cache = HashMap<String, String>()
 
-    fun clear() { m3uKey = ""; m3uItems = null; synchronized(cache) { cache.clear() } }
+    private val allCache = HashMap<Kind, List<Item>>()
+
+    fun clear() { m3uKey = ""; m3uItems = null; synchronized(cache) { cache.clear() }; allCache.clear() }
 
     /** Descarga texto. Las respuestas de la API se guardan en memoria para no repetir peticiones. */
     suspend fun fetch(url: String, keep: Boolean = true): String {
@@ -140,7 +196,49 @@ object Repo {
         if (src.type == "xtream") Xtream(src).items(section, category)
         else m3u(src).filter { it.kind == sectionKind(section) && it.group == category }
 
-    suspend fun episodes(src: Source, seriesId: String): List<Item> = Xtream(src).episodes(seriesId)
+    suspend fun seriesInfo(src: Source, seriesId: String): Pair<Details, List<Item>> = Xtream(src).seriesInfo(seriesId)
+
+    suspend fun details(src: Source, item: Item): Details {
+        if (src.type != "xtream" || item.id.isBlank()) return Details()
+        return try {
+            if (item.kind == Kind.SERIES) Xtream(src).seriesInfo(item.id).first else Xtream(src).movieDetails(item.id)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Details() }
+    }
+
+    /** Todo el contenido de un tipo (para buscar y para "añadidos recientemente"). */
+    private suspend fun all(src: Source, section: Kind): List<Item> {
+        allCache[section]?.let { return it }
+        val l = if (src.type == "xtream") Xtream(src).items(section, "")
+        else m3u(src).filter { it.kind == sectionKind(section) }
+        allCache[section] = l
+        return l
+    }
+
+    private fun norm(x: String) = java.text.Normalizer.normalize(x.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+
+    suspend fun search(src: Source, query: String): List<Item> {
+        val words = norm(query).split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
+        val pool = ArrayList<Item>()
+        for (k in listOf(Kind.MOVIE, Kind.SERIES, Kind.LIVE)) {
+            try { pool.addAll(all(src, k)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
+        }
+        return withContext(Dispatchers.Default) {
+            pool.asSequence()
+                .map { it to norm(it.name) }
+                .filter { (_, n) -> words.all { w -> n.contains(w) } }
+                .sortedBy { (_, n) -> if (n.startsWith(words[0])) 0 else 1 }
+                .map { it.first }
+                .distinctBy { if (it.kind == Kind.SERIES) "s" + it.id else it.url }
+                .take(80).toList()
+        }
+    }
+
+    suspend fun recent(src: Source): List<Item> {
+        if (src.type != "xtream") return emptyList()
+        return all(src, Kind.MOVIE).filter { it.added > 0 }.sortedByDescending { it.added }.take(25)
+    }
 }
 
 object M3u {
@@ -214,7 +312,7 @@ class Xtream(s: Source) {
             Kind.MOVIE -> "get_vod_streams"
             else -> "get_series"
         }
-        val arr = array(api(action, "&category_id=${enc(category)}"))
+        val arr = array(api(action, if (category.isBlank()) "" else "&category_id=${enc(category)}"))
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             when (section) {
@@ -222,17 +320,50 @@ class Xtream(s: Source) {
                     o.str("stream_icon"), kind = Kind.LIVE)
                 Kind.MOVIE -> Item(o.str("name"),
                     "$base/movie/$u/$pw/${o.str("stream_id")}.${o.str("container_extension", "mp4")}",
-                    o.str("stream_icon"), kind = Kind.MOVIE)
-                else -> Item(o.str("name"), logo = o.str("cover"), kind = Kind.SERIES, id = o.str("series_id"))
+                    o.str("stream_icon"), kind = Kind.MOVIE, id = o.str("stream_id"),
+                    added = o.str("added").toLongOrNull() ?: 0L)
+                else -> Item(o.str("name"), logo = o.str("cover"), kind = Kind.SERIES, id = o.str("series_id"),
+                    added = o.str("last_modified").toLongOrNull() ?: 0L)
             }
         }
     }
 
-    suspend fun episodes(seriesId: String): List<Item> {
+    private fun backdrop(o: JSONObject): String = when (val b = o.opt("backdrop_path")) {
+        is JSONArray -> b.optString(0, "")
+        is String -> b
+        else -> ""
+    }.let { if (it == "null") "" else it }
+
+    suspend fun movieDetails(id: String): Details {
+        val root = try { JSONObject(api("get_vod_info", "&vod_id=${enc(id)}")) } catch (e: Exception) { return Details() }
+        val o = root.optJSONObject("info") ?: return Details()
+        return Details(
+            plot = o.str("plot").ifBlank { o.str("description") },
+            year = o.str("releasedate").take(4).ifBlank { o.str("year") },
+            genre = o.str("genre"),
+            duration = o.str("duration"),
+            cast = o.str("cast").ifBlank { o.str("actors") },
+            director = o.str("director"),
+            backdrop = backdrop(o),
+            rating = o.str("rating"),
+        )
+    }
+
+    suspend fun seriesInfo(seriesId: String): Pair<Details, List<Item>> {
         val root = try { JSONObject(api("get_series_info", "&series_id=${enc(seriesId)}")) } catch (e: Exception) {
             throw IOException("no se pudo leer la serie")
         }
-        val cover = root.optJSONObject("info")?.str("cover") ?: ""
+        val info = root.optJSONObject("info")
+        val details = if (info == null) Details() else Details(
+            plot = info.str("plot"),
+            year = info.str("releaseDate").take(4).ifBlank { info.str("year") },
+            genre = info.str("genre"),
+            cast = info.str("cast"),
+            director = info.str("director"),
+            backdrop = backdrop(info),
+            rating = info.str("rating"),
+        )
+        val cover = info?.str("cover") ?: ""
         val out = ArrayList<Item>()
         fun addSeason(season: String, arr: JSONArray) {
             for (i in 0 until arr.length()) {
@@ -248,6 +379,6 @@ class Xtream(s: Source) {
                 .forEach { k -> eps.optJSONArray(k)?.let { addSeason(k, it) } }
             is JSONArray -> for (i in 0 until eps.length()) eps.optJSONArray(i)?.let { addSeason("${i + 1}", it) }
         }
-        return out
+        return details to out
     }
 }
