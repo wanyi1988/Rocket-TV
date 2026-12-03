@@ -69,6 +69,14 @@ class PlayerActivity : AppCompatActivity() {
     }
     private val hideBanner = Runnable { banner.visibility = View.GONE }
 
+    /** Zapping: al pulsar ↑/↓ varias veces seguidas solo se carga el canal donde te paras. */
+    private var pendingIndex = -1
+    private val zap = Runnable {
+        val target = pendingIndex
+        pendingIndex = -1
+        if (target in items.indices && target != index) play(target)
+    }
+
     private val current: Item? get() = items.getOrNull(index)
     private val isLive: Boolean get() = current?.kind == Kind.LIVE
 
@@ -109,6 +117,7 @@ class PlayerActivity : AppCompatActivity() {
             .setSeekForwardIncrementMs(10_000)
             .build()
         view.player = player
+        view.controllerAutoShow = false
         view.setShowSubtitleButton(true)
         view.setShowNextButton(false)
         view.setShowPreviousButton(false)
@@ -153,7 +162,21 @@ class PlayerActivity : AppCompatActivity() {
         player.prepare()
         player.playWhenReady = true
         channels.setCurrent(i)
+        // En directo no hay que avanzar ni retroceder, y la barra no debe tapar el canal.
+        val live = it.kind == Kind.LIVE
+        view.setShowFastForwardButton(!live)
+        view.setShowRewindButton(!live)
+        if (live) view.hideController()
         showBanner(it, start)
+    }
+
+    /** Mueve el zapping n canales y espera un momento antes de cargarlo. */
+    private fun zapBy(n: Int) {
+        val from = if (pendingIndex >= 0) pendingIndex else index
+        pendingIndex = ((from + n) % items.size + items.size) % items.size
+        showBanner(items[pendingIndex], 0, pendingIndex)
+        handler.removeCallbacks(zap)
+        handler.postDelayed(zap, 700)
     }
 
     /** Cada canal puede pedir su propio User-Agent y Referer. */
@@ -168,9 +191,9 @@ class PlayerActivity : AppCompatActivity() {
         http.setDefaultRequestProperties(props)
     }
 
-    private fun showBanner(it: Item, start: Long) {
+    private fun showBanner(it: Item, start: Long, shownIndex: Int = index) {
         if (it.kind == Kind.LIVE) {
-            bannerTitle.text = "${index + 1}   ${it.name}"
+            bannerTitle.text = "${shownIndex + 1}   ${it.name}"
             val last = items.getOrNull(lastIndex)
             bannerSub.text = buildString {
                 append("OK: lista de canales   ·   Menú: opciones")
@@ -298,10 +321,10 @@ class PlayerActivity : AppCompatActivity() {
                 if (it.kind == Kind.LIVE) {
                     when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                            play((index + 1) % items.size); return true
+                            zapBy(1); return true
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                            play((index - 1 + items.size) % items.size); return true
+                            zapBy(-1); return true
                         }
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                             showChannels(); return true
