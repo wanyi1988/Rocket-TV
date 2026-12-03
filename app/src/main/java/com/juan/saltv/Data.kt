@@ -1,13 +1,18 @@
 package com.juan.saltv
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -159,24 +164,87 @@ object Repo {
         .followRedirects(true).followSslRedirects(true)
         .build()
 
-    private var m3uKey = ""
-    private var m3uItems: List<Item>? = null
+    @Volatile private var m3uKey = ""
+    @Volatile private var m3uItems: List<Item>? = null
 
     private val cache = HashMap<String, String>()
-
     private val allCache = HashMap<Kind, List<Item>>()
 
-    fun clear() { m3uKey = ""; m3uItems = null; synchronized(cache) { cache.clear() }; allCache.clear() }
+    /** Carpeta del Fire Stick donde se guardan las listas para arrancar al instante. */
+    private var dir: File? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshing = HashSet<String>()
 
-    /** Descarga texto. Las respuestas de la API se guardan en memoria para no repetir peticiones. */
+    fun init(ctx: Context) {
+        dir = File(ctx.filesDir, "listas").apply { mkdirs() }
+    }
+
+    fun clear() {
+        m3uKey = ""; m3uItems = null
+        synchronized(cache) { cache.clear() }
+        synchronized(allCache) { allCache.clear() }
+        dir?.listFiles()?.forEach { it.delete() }
+    }
+
+    /** Descarga directa, sin guardar nada. */
+    suspend fun download(url: String): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("el servidor respondió ${r.code}")
+            r.body?.string() ?: ""
+        }
+    }
+
+    private fun diskFile(url: String): File? {
+        val d = dir ?: return null
+        val md5 = MessageDigest.getInstance("MD5").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(d, md5)
+    }
+
+    private fun writeDisk(url: String, text: String) {
+        val f = diskFile(url) ?: return
+        try {
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(text)
+            tmp.renameTo(f)
+        } catch (e: Exception) { }
+    }
+
+    private suspend fun readDisk(url: String): String? = withContext(Dispatchers.IO) {
+        val f = diskFile(url)
+        if (f != null && f.exists() && f.length() > 0) try { f.readText() } catch (e: Exception) { null } else null
+    }
+
+    /** Vuelve a descargar en segundo plano y guarda la versión nueva para la próxima vez. */
+    private fun refresh(url: String, keep: Boolean, after: ((String) -> Unit)? = null) {
+        synchronized(refreshing) { if (!refreshing.add(url)) return }
+        scope.launch {
+            try {
+                val t = download(url)
+                writeDisk(url, t)
+                if (keep) synchronized(cache) { cache[url] = t }
+                after?.invoke(t)
+            } catch (e: Exception) {
+            } finally {
+                synchronized(refreshing) { refreshing.remove(url) }
+            }
+        }
+    }
+
+    /**
+     * Texto de una dirección: primero memoria, luego lo guardado en el Fire Stick (al instante,
+     * y se actualiza en segundo plano) y, si no hay nada, descarga.
+     */
     suspend fun fetch(url: String, keep: Boolean = true): String {
         synchronized(cache) { cache[url] }?.let { return it }
-        val text = withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-            http.newCall(req).execute().use { r ->
-                if (!r.isSuccessful) throw IOException("el servidor respondió ${r.code}")
-                r.body?.string() ?: ""
-            }
+        val saved = readDisk(url)
+        val text = if (saved != null) {
+            refresh(url, keep)
+            saved
+        } else {
+            val t = download(url)
+            withContext(Dispatchers.IO) { writeDisk(url, t) }
+            t
         }
         if (keep) synchronized(cache) { cache[url] = text }
         return text
@@ -184,7 +252,21 @@ object Repo {
 
     private suspend fun m3u(src: Source): List<Item> {
         m3uItems?.let { if (m3uKey == src.url) return it }
-        val text = fetch(src.url, keep = false)
+        val saved = readDisk(src.url)
+        val text = if (saved != null) {
+            refresh(src.url, keep = false) { fresh ->
+                val list = M3u.parse(fresh)
+                if (list.isNotEmpty() && m3uKey == src.url) {
+                    m3uItems = list
+                    synchronized(allCache) { allCache.clear() }
+                }
+            }
+            saved
+        } else {
+            val t = download(src.url)
+            withContext(Dispatchers.IO) { writeDisk(src.url, t) }
+            t
+        }
         val list = withContext(Dispatchers.Default) { M3u.parse(text) }
         m3uKey = src.url; m3uItems = list
         return list
@@ -212,10 +294,10 @@ object Repo {
 
     /** Todo el contenido de un tipo (para buscar y para "añadidos recientemente"). */
     private suspend fun all(src: Source, section: Kind): List<Item> {
-        allCache[section]?.let { return it }
+        synchronized(allCache) { allCache[section] }?.let { return it }
         val l = if (src.type == "xtream") Xtream(src).items(section, "")
         else m3u(src).filter { it.kind == sectionKind(section) }
-        allCache[section] = l
+        synchronized(allCache) { allCache[section] = l }
         return l
     }
 

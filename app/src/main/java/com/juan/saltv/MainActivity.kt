@@ -11,6 +11,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -19,6 +21,7 @@ import coil.dispose
 import coil.load
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -82,7 +85,7 @@ class MainActivity : AppCompatActivity() {
         statusView = findViewById(R.id.status)
         rowsView = findViewById(R.id.rows)
 
-        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", "Cambiar lista").forEachIndexed { i, label ->
+        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", "Cambiar lista", "Actualizar app").forEachIndexed { i, label ->
             val tv = layoutInflater.inflate(R.layout.item_menu, menu, false) as TextView
             tv.text = label
             tv.setOnClickListener { onMenu(i) }
@@ -96,6 +99,11 @@ class MainActivity : AppCompatActivity() {
         rowsView.itemAnimator = null
 
         open(homePage(), replace = true)
+
+        lifecycleScope.launch {
+            delay(4000)
+            checkUpdate(manual = false)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -120,6 +128,54 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Actualizaciones ----------
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private fun checkUpdate(manual: Boolean) {
+        if (!manual && Updater.asked) return
+        lifecycleScope.launch {
+            if (manual) toast("Buscando actualizaciones…")
+            val r = Updater.latest()
+            when {
+                r == null -> if (manual) toast("No se pudo comprobar. Revisa la conexión.")
+                r.version <= BuildConfig.VERSION_CODE ->
+                    if (manual) toast("Ya tienes la última versión (v${BuildConfig.VERSION_CODE}).")
+                else -> {
+                    Updater.asked = true
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Nueva versión disponible")
+                        .setMessage("Hay una versión nueva de Rocket TV (v${r.version}). Tienes la v${BuildConfig.VERSION_CODE}.\n\n" +
+                            "¿Actualizar ahora? Tu lista y tu progreso se conservan.")
+                        .setPositiveButton("Actualizar") { _, _ -> doUpdate(r) }
+                        .setNegativeButton("Ahora no", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun doUpdate(r: Updater.Release) {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Actualizando Rocket TV")
+            .setMessage("Descargando… 0%")
+            .setCancelable(false)
+            .show()
+        lifecycleScope.launch {
+            try {
+                val f = Updater.download(this@MainActivity, r.url) { p -> dlg.setMessage("Descargando… $p%") }
+                dlg.dismiss()
+                Updater.install(this@MainActivity, f)
+            } catch (e: CancellationException) {
+                dlg.dismiss()
+                throw e
+            } catch (e: Exception) {
+                dlg.dismiss()
+                toast("No se pudo descargar la actualización: ${e.message ?: "error de conexión"}")
+            }
+        }
+    }
+
     // ---------- Páginas ----------
 
     private fun onMenu(i: Int) {
@@ -131,6 +187,7 @@ class MainActivity : AppCompatActivity() {
             4 -> open(sectionPage("Series", 4, Kind.SERIES), true)
             5 -> open(myListPage(), true)
             6 -> startActivity(Intent(this, SetupActivity::class.java))
+            7 -> checkUpdate(manual = true)
         }
     }
 
