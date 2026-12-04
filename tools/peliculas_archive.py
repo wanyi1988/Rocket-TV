@@ -22,13 +22,16 @@ BASE = ("mediatype:(movies) AND -collection:(stream_only) AND "
         "-subject:(sex OR sexo OR erotic OR erotica OR adult OR nudity OR sexploitation OR exploitation OR porn)")
 # Fuera: contenido para adultos y títulos desagradables.
 EXCLUIR = re.compile(r"(?i)\b(sex\w*|sexo|erot\w*|porn\w*|nud\w*|naked|xxx|emmanuelle|molest\w*|colegialas|"
-                     r"strip\w*|playboy|adult\w*|desnud\w*|lust|seduc\w*|vice)\b")
+                     r"strip\w*|playboy|adult\w*|desnud\w*|lust|seduc\w*|vice|pleasure|placer)\b")
 # Hasta 1977: lo publicado en EE. UU. sin renovar los derechos suele ser de dominio público.
 ANIO_MAX = 1977
 # (categoría, búsqueda). Se reparten en este orden: cada película va a la primera categoría
 # que la encuentra; "Más vistas" se queda con las que no estén en ninguna otra.
 GENEROS = [
-    ("En español", f"collection:(feature_films) AND language:(spa OR Spanish OR español) AND {BASE}"),
+    # Clásicos libres (de EE. UU.) con subtítulos o doblaje en español. Las películas
+    # españolas o latinoamericanas de esos años no son de dominio público.
+    ("En español", f"collection:(feature_films) AND title:(\"spanish subtitles\" OR subtitulada OR subtitulos "
+                   f"OR subtítulos OR doblada OR doblaje OR \"en español\" OR castellano OR VOSE) AND {BASE}"),
     ("Cine negro", f"collection:(feature_films) AND subject:(\"film noir\" OR noir) AND {BASE}"),
     ("Ciencia ficción y terror", f"collection:(SciFi_Horror) AND {BASE}"),
     ("Western", f"collection:(feature_films) AND subject:(western OR westerns) AND {BASE}"),
