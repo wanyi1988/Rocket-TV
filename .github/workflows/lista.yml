@@ -17,7 +17,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Organizar
-        run: python tools/organizar_lista.py salida
+        run: |
+          pip install --quiet babel
+          python tools/organizar_lista.py salida
       - name: Publicar en la rama "listas"
         run: |
           cd salida

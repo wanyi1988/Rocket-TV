@@ -97,6 +97,17 @@ PAISES = [
     },
 ]
 
+# Listas temáticas de todo el mundo: dentro, se ordenan por país.
+TEMATICAS_MUNDO = [
+    {
+        "pais": "Deportes",
+        "archivo": "deportes.m3u",
+        "fuentes": ["https://iptv-org.github.io/iptv/categories/sports.m3u"],
+        "agrupar": "pais",
+        "primero": ["España", "Portugal", "Brasil", "Cabo Verde"],
+    },
+]
+
 CATEGORIAS = {
     "news": "Noticias", "business": "Noticias", "weather": "Noticias",
     "sports": "Deportes",
@@ -118,7 +129,27 @@ TEMATICAS = {"Noticias", "Deportes", "Infantil", "Música", "Cine y series"}
 LOCAL = re.compile(r"\b(tv|tele\w*|television|televisio|televisao|canal|rtv|ptv|punt|radio|rede)\b")
 
 
+def nombre_pais(codigo):
+    """Código de país (es, pt, br…) → nombre en español."""
+    try:
+        from babel import Locale
+        return Locale("es").territories.get(codigo.upper()) or "Internacional"
+    except Exception:
+        return {"ES": "España", "PT": "Portugal", "BR": "Brasil", "CV": "Cabo Verde"}.get(codigo.upper(), "Internacional")
+
+
+def pais_de(c):
+    tid = c["attrs"].get("tvg-id", "")
+    m = re.search(r"\.([a-z]{2})(?:@|$)", tid)
+    if m:
+        return nombre_pais(m.group(1))
+    tc = c["attrs"].get("tvg-country", "").split(";")[0].strip()
+    return nombre_pais(tc) if len(tc) == 2 else "Internacional"
+
+
 def orden_categorias(cfg):
+    if cfg.get("agrupar") == "pais":
+        return None  # se ordena aparte
     return ["Generalistas", "Noticias", "Deportes", "Cine y series", "Infantil", "Música",
             "Entretenimiento", "Documentales y cultura", cfg["locales"], "Religión",
             "Institucionales", "Otros", f"Solo desde {cfg['pais']}"]
@@ -213,6 +244,10 @@ def comprobar(c):
 
 
 def categoria(c, estado, cfg, nac_pos):
+    if cfg.get("agrupar") == "pais":
+        if "geo-blocked" in c["nombre"].lower() or estado == "geo":
+            return "Pueden no verse (geobloqueo)"
+        return pais_de(c)
     base = clave(c["nombre"])
     grupos = [g.strip().lower() for g in c["attrs"].get("group-title", "").split(";") if g.strip()]
     tematica = next((CATEGORIAS[g] for g in grupos if g in CATEGORIAS), None)
@@ -240,8 +275,9 @@ def organizar(cfg):
     with cf.ThreadPoolExecutor(max_workers=48) as ex:
         estados = list(ex.map(comprobar, canales))
 
-    nac_pos = {n: i for i, n in enumerate(cfg["nacionales"])}
+    nac_pos = {n: i for i, n in enumerate(cfg.get("nacionales", []))}
     orden = orden_categorias(cfg)
+    por_pais = cfg.get("agrupar") == "pais"
     resumen = {"total": len(canales), "muertos": 0, "repetidos": 0, "por_categoria": {}}
     elegidos = {}
     for c, est in zip(canales, estados):
@@ -250,7 +286,7 @@ def organizar(cfg):
             continue
         c["estado"] = est
         c["categoria"] = categoria(c, est, cfg, nac_pos)
-        k = clave(c["nombre"]) or c["url"]
+        k = (c["categoria"] + "|" if por_pais else "") + (clave(c["nombre"]) or c["url"])
         # Mejor: que funcione, que no esté geobloqueado y con más resolución.
         geo_tag = "geo-blocked" in c["nombre"].lower()
         puntos = ({"ok": 3, "duda": 2, "geo": 1}[est], not geo_tag, resolucion(c["nombre"]))
@@ -263,8 +299,20 @@ def organizar(cfg):
             resumen["repetidos"] += 1
 
     finales = [c for _, c in elegidos.values()]
-    finales.sort(key=lambda c: (orden.index(c["categoria"]), nac_pos.get(clave(c["nombre"]), 999),
-                                sin_acentos(clave(c["nombre"]))))
+    if por_pais:
+        primero = cfg.get("primero", [])
+        def pos(cat):
+            if cat in primero:
+                return (0, primero.index(cat), "")
+            if cat == "Internacional":
+                return (2, 0, "")
+            if cat.startswith("Pueden no verse"):
+                return (3, 0, "")
+            return (1, 0, sin_acentos(cat))
+        finales.sort(key=lambda c: (pos(c["categoria"]), sin_acentos(clave(c["nombre"]))))
+    else:
+        finales.sort(key=lambda c: (orden.index(c["categoria"]), nac_pos.get(clave(c["nombre"]), 999),
+                                    sin_acentos(clave(c["nombre"]))))
     lineas = ["#EXTM3U"]
     for c in finales:
         a = c["attrs"]
@@ -287,7 +335,7 @@ def main():
     salida = sys.argv[1] if len(sys.argv) > 1 else "salida"
     os.makedirs(salida, exist_ok=True)
     informe = {}
-    for cfg in PAISES:
+    for cfg in PAISES + TEMATICAS_MUNDO:
         try:
             texto, resumen = organizar(cfg)
         except Exception as e:  # si una fuente falla, las demás siguen
