@@ -300,12 +300,24 @@ def organizar(cfg):
 
     finales = [c for _, c in elegidos.values()]
     if por_pais:
+        # Países con muy pocos canales → "Otros países" (para no tener 60 categorías de 1 canal).
+        cuenta = {}
+        for c in finales:
+            cuenta[c["categoria"]] = cuenta.get(c["categoria"], 0) + 1
+        fijos = set(cfg.get("primero", [])) | {"Internacional"}
+        for c in finales:
+            cat = c["categoria"]
+            if cat not in fijos and not cat.startswith("Pueden no verse") and cuenta[cat] < 3:
+                c["categoria"] = "Otros países"
+    if por_pais:
         primero = cfg.get("primero", [])
         def pos(cat):
             if cat in primero:
                 return (0, primero.index(cat), "")
             if cat == "Internacional":
                 return (2, 0, "")
+            if cat == "Otros países":
+                return (2, 1, "")
             if cat.startswith("Pueden no verse"):
                 return (3, 0, "")
             return (1, 0, sin_acentos(cat))
