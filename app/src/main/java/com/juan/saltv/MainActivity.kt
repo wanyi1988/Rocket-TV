@@ -286,9 +286,17 @@ class MainActivity : AppCompatActivity() {
         rowsView.post { tryFocus() }
     }
 
+    /** En cuanto usas el mando, la app deja de intentar devolverte a la carátula anterior. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) pendingFocus = false
+        return super.dispatchKeyEvent(event)
+    }
+
     /** Pone el foco en la carátula donde estabas (o la primera) cuando la fila ya está cargada. */
     private fun tryFocus() {
         if (!pendingFocus) return
+        // Si ya estás moviéndote por las filas, no te movemos a otro sitio.
+        if (rowsView.hasFocus()) { pendingFocus = false; return }
         val p = stack.lastOrNull() ?: return
         val holder = rowsView.findViewHolderForAdapterPosition(p.focusRow) as? RowsAdapter.RowVH ?: return
         val row = holder.row ?: return
