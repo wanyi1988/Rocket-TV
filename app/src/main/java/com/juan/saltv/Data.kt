@@ -383,12 +383,28 @@ object Repo {
         return text
     }
 
+    /** Enlace a un solo canal (no a una lista): se muestra como un canal suelto. */
+    private fun singleChannel(src: Source) = listOf(
+        Item(src.name.ifBlank { "Canal" }, src.url, group = "Canales sueltos", kind = Kind.LIVE)
+    )
+
+    private fun looksLikeStream(text: String): Boolean {
+        val head = text.take(4000)
+        return "#EXT-X-STREAM-INF" in head || "#EXT-X-TARGETDURATION" in head ||
+            "#EXT-X-MEDIA-SEQUENCE" in head || "#EXT-X-VERSION" in head && "#EXTINF:-1" !in head
+    }
+
     private suspend fun m3u(src: Source): List<Item> {
         synchronized(m3uCache) { m3uCache[src.url] }?.let { return it }
+        // Vídeo directo (no se descarga: un .ts en directo no termina nunca).
+        val path = src.url.substringBefore('?').lowercase()
+        if (listOf(".ts", ".mp4", ".mkv", ".avi", ".mpd", ".mp3", ".aac").any { path.endsWith(it) }) {
+            return singleChannel(src).also { l -> synchronized(m3uCache) { m3uCache[src.url] = l } }
+        }
         val saved = readDisk(src.url)
         val text = if (saved != null) {
             refresh(src.url, keep = false) { fresh ->
-                val list = M3u.parse(fresh)
+                val list = if (looksLikeStream(fresh)) singleChannel(src) else M3u.parse(fresh)
                 if (list.isNotEmpty()) {
                     synchronized(m3uCache) { m3uCache[src.url] = list }
                     synchronized(allCache) { allCache.clear() }
@@ -400,7 +416,8 @@ object Repo {
             withContext(Dispatchers.IO) { writeDisk(src.url, t) }
             t
         }
-        val list = withContext(Dispatchers.Default) { M3u.parse(text) }
+        val list = if (looksLikeStream(text)) singleChannel(src)
+        else withContext(Dispatchers.Default) { M3u.parse(text) }
         synchronized(m3uCache) { m3uCache[src.url] = list }
         return list
     }
