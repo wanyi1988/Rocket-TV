@@ -159,11 +159,14 @@ def pais_de(c):
 # permiso (servidores con solo una IP, dyndns o "proxies"). No se incluyen.
 PAGO = re.compile(r"\b(dazn|eurosport|movistar|m\+|laliga|liga de campeones|axn|tnt|amc|sundance|"
                   r"antena 3|telecinco|cuatro|lasexta|la sexta|mega|nova|neox|fdf|boing|dmax|"
-                  r"calle 13|cosmo|syfy|hollywood|tcm|fox|nat geo|national geographic|"
-                  r"discovery|disney|nickelodeon|espn|sky sports|bein|sport tv|premiere|"
-                  r"sportv|telecine|hbo|playboy)\b")
-HOST_SOSPECHOSO = re.compile(r"^https?://(\d{1,3}(\.\d{1,3}){3}|[^/]*(ddns|dyndns|no-ip|duckdns)[^/]*)(:\d+)?/"
-                             r"|proxy\d*\.php|stmify|voxel-tv|mcquack")
+                  r"calle 13|cosmo|syfy|hollywood|tcm|fox|nat ?geo|national geographic|"
+                  r"discovery|disney|nickelodeon|cartoon network|espn|sky|bein|sport ?tv|premiere|"
+                  r"sportv|telecine|hbo|playboy|star (movies|channel|comedy|crime|life)|"
+                  r"sic (mulher|radical|caras|k)|tvi (ficcao|ficção)|v\+ ?tvi|mcm|canal ?\+|eleven|"
+                  r"benfica tv|sporting tv|porto canal\+|btv|history|odisea|historia|cine ?mundo)")
+HOST_SOSPECHOSO = re.compile(r"^https?://(\d{1,3}(\.\d{1,3}){3}|[^/]*(ddns|dyndns|no-ip|duckdns|onrender)[^/]*)(:\d+)?/"
+                             r"|proxy\d*\.php|stmify|voxel-tv|mcquack|vavoo|"
+                             r"raw\.githubusercontent\.com/.*\.m3u8")
 
 
 def pirata(c):
