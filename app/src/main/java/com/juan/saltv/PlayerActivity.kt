@@ -366,6 +366,8 @@ class PlayerActivity : AppCompatActivity() {
     // ---------- Lista de canales ----------
 
     private fun showChannels() {
+        channels.favs = store.favKeys()
+        channels.notifyDataSetChanged()
         banner.visibility = View.GONE
         channelPanel.visibility = View.VISIBLE
         val lm = channelList.layoutManager as LinearLayoutManager
@@ -380,6 +382,7 @@ class PlayerActivity : AppCompatActivity() {
 
     inner class ChannelAdapter : RecyclerView.Adapter<ChannelAdapter.VH>() {
         private var cur = 0
+        var favs: Set<String> = emptySet()
 
         fun setCurrent(i: Int) {
             val old = cur
@@ -400,6 +403,14 @@ class PlayerActivity : AppCompatActivity() {
                     play(p)
                 }
             }
+            tv.setOnLongClickListener {
+                val p = h.bindingAdapterPosition
+                if (p != RecyclerView.NO_POSITION) ItemMenu.show(this@PlayerActivity, items[p]) {
+                    favs = store.favKeys()
+                    notifyItemChanged(p)
+                }
+                true
+            }
             return h
         }
 
@@ -408,7 +419,8 @@ class PlayerActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: VH, position: Int) {
             val it = items[position]
             val newGroup = it.group.isNotBlank() && (position == 0 || items[position - 1].group != it.group)
-            h.tv.text = if (newGroup) "${position + 1}   ${it.name}      · ${it.group}" else "${position + 1}   ${it.name}"
+            val star = if (store.favKey(it) in favs) "★ " else ""
+            h.tv.text = if (newGroup) "${position + 1}   $star${it.name}      · ${it.group}" else "${position + 1}   $star${it.name}"
             h.tv.isSelected = position == cur
         }
     }

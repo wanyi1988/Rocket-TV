@@ -53,7 +53,9 @@ class SearchActivity : AppCompatActivity() {
             keyboard.addView(row)
         }
 
-        results = Cards(this, wide = false, onClick = { item, _ -> Nav.open(this, item, results.items) })
+        results = Cards(this, wide = false,
+            onClick = { item, _ -> Nav.open(this, item, results.items) },
+            onLong = { item, _ -> ItemMenu.show(this, item) { render() } })
         findViewById<RecyclerView>(R.id.sResults).apply {
             layoutManager = GridLayoutManager(this@SearchActivity, 4)
             adapter = results
@@ -90,7 +92,7 @@ class SearchActivity : AppCompatActivity() {
                 statusView.text = "No se pudo buscar: ${e.message ?: "error de conexión"}"
                 return@launch
             }
-            results.submit(found)
+            results.submit(Store(this@SearchActivity).visible(found))
             statusView.text = when (found.size) {
                 0 -> "Sin resultados para «$query»"
                 1 -> "1 resultado"

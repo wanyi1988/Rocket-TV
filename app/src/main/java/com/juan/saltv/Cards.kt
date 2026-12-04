@@ -1,6 +1,9 @@
 package com.juan.saltv
 
+import android.app.Activity
 import android.content.Context
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import android.content.Intent
 import android.view.LayoutInflater
 import android.view.View
@@ -40,12 +43,45 @@ object Nav {
     }
 }
 
+/** Recuadro al mantener pulsado OK: Mi lista, ocultar, quitar de "Seguir viendo". */
+object ItemMenu {
+    fun show(act: Activity, item: Item, inContinue: Boolean = false, onChanged: () -> Unit = {}) {
+        if (item.kind == Kind.FOLDER) return
+        val store = Store(act)
+        fun toast(t: String) = Toast.makeText(act, t, Toast.LENGTH_SHORT).show()
+        val opts = ArrayList<Pair<String, () -> Unit>>()
+        if (store.isHidden(item)) {
+            opts.add("Volver a mostrar" to {
+                store.setHidden(item, false); toast("Vuelve a aparecer"); onChanged()
+            })
+        } else {
+            val fav = store.isFav(item)
+            opts.add((if (fav) "Quitar de Mi lista" else "Añadir a Mi lista") to {
+                store.toggleFav(item); toast(if (fav) "Quitado de Mi lista" else "Añadido a Mi lista"); onChanged()
+            })
+            if (inContinue) opts.add("Quitar de «Seguir viendo»" to {
+                store.removeProgress(item.url); toast("Quitado de «Seguir viendo»"); onChanged()
+            })
+            val what = if (item.kind == Kind.LIVE) "canal" else "título"
+            opts.add("Ocultar este $what" to {
+                store.setHidden(item, true); toast("Oculto. Lo recuperas en Mi lista → Ocultos"); onChanged()
+            })
+        }
+        AlertDialog.Builder(act)
+            .setTitle(item.name)
+            .setItems(opts.map { it.first }.toTypedArray()) { _, w -> opts[w].second() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+}
+
 /** Fila o rejilla de carátulas reutilizable (ficha y buscador). */
 class Cards(
     private val ctx: Context,
     private val wide: Boolean,
     private val onClick: (Item, Int) -> Unit,
     private val onFocus: ((Item, Int) -> Unit)? = null,
+    private val onLong: ((Item, Int) -> Unit)? = null,
 ) : RecyclerView.Adapter<Cards.VH>() {
 
     var items: List<Item> = emptyList()
@@ -84,6 +120,11 @@ class Cards(
         v.setOnClickListener {
             val p = h.bindingAdapterPosition
             if (p != RecyclerView.NO_POSITION && p < items.size) onClick(items[p], p)
+        }
+        if (onLong != null) v.setOnLongClickListener {
+            val p = h.bindingAdapterPosition
+            if (p != RecyclerView.NO_POSITION && p < items.size) onLong.invoke(items[p], p)
+            true
         }
         return h
     }

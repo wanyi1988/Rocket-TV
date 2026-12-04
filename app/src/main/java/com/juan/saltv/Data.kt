@@ -174,7 +174,7 @@ class Store(ctx: Context) {
     // ----- Mi lista -----
     private fun favs() = read("favs")
 
-    private fun favKey(i: Item) = if (i.kind == Kind.SERIES) "series:${i.id}" else i.url
+    fun favKey(i: Item) = if (i.kind == Kind.SERIES) "series:${i.id}" else i.url
 
     fun isFav(i: Item) = live(favs().optJSONObject(favKey(i))) != null
 
@@ -204,6 +204,53 @@ class Store(ctx: Context) {
         }.sortedByDescending { it.second }.map { it.first }.toList()
     }
 
+    /** Claves de Mi lista (para marcar con ★ sin leer el archivo cada vez). */
+    fun favKeys(): Set<String> {
+        val all = favs()
+        return all.keys().asSequence().filter { live(all.optJSONObject(it)) != null }.toHashSet()
+    }
+
+    fun removeProgress(url: String) {
+        val all = progress()
+        if (live(all.optJSONObject(url)) == null) return
+        all.put(url, JSONObject().put("done", true).put("t", System.currentTimeMillis()))
+        write("progress", all)
+    }
+
+    // ----- Ocultos -----
+    private fun hidden() = read("hidden")
+
+    fun isHidden(i: Item) = live(hidden().optJSONObject(favKey(i))) != null
+
+    fun setHidden(i: Item, hide: Boolean) {
+        val all = hidden()
+        val k = favKey(i)
+        all.put(k, if (hide) JSONObject().put("name", i.name).put("url", i.url).put("logo", i.logo)
+            .put("kind", i.kind.name).put("id", i.id).put("ua", i.ua).put("ref", i.referer)
+            .put("t", System.currentTimeMillis())
+        else JSONObject().put("deleted", true).put("t", System.currentTimeMillis()))
+        write("hidden", all)
+    }
+
+    fun hiddenItems(): List<Item> {
+        val all = hidden()
+        return all.keys().asSequence().mapNotNull { k ->
+            val o = live(all.optJSONObject(k)) ?: return@mapNotNull null
+            val kind = try { Kind.valueOf(o.optString("kind")) } catch (e: Exception) { Kind.LIVE }
+            Item(o.optString("name"), o.optString("url"), o.optString("logo"), kind = kind, id = o.optString("id"),
+                ua = o.optString("ua"), referer = o.optString("ref")) to o.optLong("t")
+        }.sortedByDescending { it.second }.map { it.first }.toList()
+    }
+
+    /** Quita de una lista lo que hayas ocultado. */
+    fun visible(l: List<Item>): List<Item> {
+        val all = hidden()
+        if (all.length() == 0) return l
+        val keys = all.keys().asSequence().filter { live(all.optJSONObject(it)) != null }.toHashSet()
+        if (keys.isEmpty()) return l
+        return l.filter { favKey(it) !in keys }
+    }
+
     fun continueList(): List<Item> {
         val all = progress()
         return all.keys().asSequence().mapNotNull { url ->
@@ -223,10 +270,11 @@ class Store(ctx: Context) {
     /** Datos del perfil actual para subir a la nube. */
     fun exportData(profile: String = profileId): JSONObject =
         JSONObject().put("favs", read("favs", profile)).put("progress", read("progress", profile))
+            .put("hidden", read("hidden", profile))
 
     /** Mezcla lo que viene de la nube: para cada elemento gana el cambio más reciente. */
     fun mergeRemote(data: JSONObject) {
-        for (base in listOf("favs", "progress")) {
+        for (base in listOf("favs", "progress", "hidden")) {
             val remote = data.optJSONObject(base) ?: continue
             val local = read(base)
             var changed = false

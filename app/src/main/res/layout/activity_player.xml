@@ -42,7 +42,10 @@
         android:visibility="gone">
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="Canales" android:textColor="#FFFFFFFF" android:textSize="20sp"
-            android:textStyle="bold" android:paddingBottom="12dp" android:paddingStart="12dp" />
+            android:textStyle="bold" android:paddingStart="12dp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Mantén pulsado OK: Mi lista u ocultar" android:textColor="#FF9AA7B4"
+            android:textSize="13sp" android:paddingBottom="12dp" android:paddingStart="12dp" />
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/channelList"
             android:layout_width="match_parent" android:layout_height="match_parent"
             android:paddingBottom="24dp" android:clipToPadding="false" />

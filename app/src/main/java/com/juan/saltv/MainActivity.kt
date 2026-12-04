@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
         val title: String,
         val wide: Boolean,
         val isContinue: Boolean = false,
+        val isHidden: Boolean = false,
         val loader: suspend () -> List<Item>,
     ) {
         var data: List<Item>? = null
@@ -212,13 +213,13 @@ class MainActivity : AppCompatActivity() {
         }
         val favs = store.favorites()
         if (favs.isNotEmpty()) rows.add(Row("Mi lista", wide = false) { favs }.also { it.data = favs })
-        val recent = try { Repo.recent(src) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+        val recent = try { store.visible(Repo.recent(src)) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
         if (recent.isNotEmpty()) rows.add(Row("Añadidos recientemente", wide = false) { recent }.also { it.data = recent })
         for ((kind, label) in listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "TV en directo")) {
             val cats = try { Repo.categories(src, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
             val perList = if (src.size > 1) 3 else 4
             cats.groupBy { it.src }.values.flatMap { it.take(perList) }.forEach { c ->
-                rows.add(Row("$label · ${c.name}", wide = kind == Kind.LIVE) { Repo.items(src, kind, c.id) })
+                rows.add(Row("$label · ${c.name}", wide = kind == Kind.LIVE) { store.visible(Repo.items(src, kind, c.id)) })
             }
         }
         rows
@@ -227,16 +228,22 @@ class MainActivity : AppCompatActivity() {
     private fun sectionPage(name: String, menuIndex: Int, kind: Kind) = Page(name, menuIndex) {
         val src = srcs()
         Repo.categories(src, kind).map { c ->
-            Row(c.name, wide = kind == Kind.LIVE) { Repo.items(src, kind, c.id) }
+            Row(c.name, wide = kind == Kind.LIVE) { store.visible(Repo.items(src, kind, c.id)) }
         }
     }
 
     private fun myListPage() = Page("Mi lista", 5, dynamic = true) {
         val favs = store.favorites()
-        listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "Canales").mapNotNull { (k, label) ->
+        val rows = listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "Canales").mapNotNull { (k, label) ->
             val l = favs.filter { it.kind == k }
             if (l.isEmpty()) null else Row(label, wide = k == Kind.LIVE) { l }.also { it.data = l }
+        }.toMutableList()
+        val hiddenItems = store.hiddenItems()
+        if (hiddenItems.isNotEmpty()) {
+            rows.add(Row("Ocultos (pulsa para volver a mostrarlos)", wide = false, isHidden = true) { store.hiddenItems() }
+                .also { it.data = hiddenItems })
         }
+        rows
     }
 
     private fun open(p: Page, replace: Boolean) {
@@ -330,14 +337,29 @@ class MainActivity : AppCompatActivity() {
         remember(row, pos)
         val siblings = row.data ?: listOf(item)
         when {
+            row.isHidden -> ItemMenu.show(this, item) { refreshAfterChange() }
             row.isContinue -> Nav.play(this, siblings, item, autoNext = false)
             // En directo, ↑/↓ y la lista de canales recorren TODOS los canales, no solo la categoría.
             item.kind == Kind.LIVE -> lifecycleScope.launch {
-                val all = try { Repo.allLive(srcs()) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                val all = try { store.visible(Repo.allLive(srcs())) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
                 Nav.play(this@MainActivity, if (all.contains(item)) all else siblings, item, autoNext = false)
             }
             else -> Nav.open(this, item, siblings)
         }
+    }
+
+    /** Tras cambiar Mi lista u ocultar algo: refresca la página manteniendo dónde estabas. */
+    private fun refreshAfterChange() {
+        val p = stack.lastOrNull() ?: return
+        if (p.dynamic) {
+            p.rows = null
+            show(p)
+            return
+        }
+        p.rows?.forEach { r -> r.data = r.data?.let { store.visible(it) } }
+        pendingFocus = true
+        rowsAdapter.notifyDataSetChanged()
+        rowsView.post { tryFocus() }
     }
 
     // ---------- Adaptadores ----------
@@ -462,6 +484,16 @@ class MainActivity : AppCompatActivity() {
                 val p = h.bindingAdapterPosition
                 val r = row
                 if (r != null && p != RecyclerView.NO_POSITION && p < items.size) onCardClick(r, items[p], p)
+            }
+            // Mantener pulsado OK: Mi lista / ocultar / quitar de "Seguir viendo".
+            v.setOnLongClickListener {
+                val p = h.bindingAdapterPosition
+                val r = row
+                if (r != null && p != RecyclerView.NO_POSITION && p < items.size) {
+                    remember(r, p)
+                    ItemMenu.show(this@MainActivity, items[p], r.isContinue) { refreshAfterChange() }
+                }
+                true
             }
             return h
         }

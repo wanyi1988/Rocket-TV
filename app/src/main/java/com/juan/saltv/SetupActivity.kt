@@ -59,6 +59,7 @@ class SetupActivity : AppCompatActivity() {
                 lists = { store.sources },
                 onAdd = { src -> add(src) },
                 onRemove = { i -> remove(i) },
+                onRename = { i, name -> rename(i, name) },
                 onAccount = { action, email, pass, name -> account(action, email, pass, name) },
             ).also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) }
         } catch (e: Exception) {
@@ -116,6 +117,17 @@ class SetupActivity : AppCompatActivity() {
             if (first) goOn() else showLists("✓ Lista «${named.name}» añadida.")
         }
         return list.size
+    }
+
+    private fun rename(i: Int, name: String) {
+        val l = store.sources
+        if (i !in l.indices || name.isBlank()) return
+        val list = l.mapIndexed { j, s -> if (j == i) s.copy(name = name.take(30)) else s }
+        store.sources = list
+        Repo.clear()
+        Cloud.pushSourcesLater(list)
+        changed = true
+        runOnUiThread { showLists("Lista renombrada a «${name.take(30)}».") }
     }
 
     private fun remove(i: Int) {
@@ -181,6 +193,7 @@ class PhoneServer(
     private val lists: () -> List<Source>,
     private val onAdd: (Source) -> Int,
     private val onRemove: (Int) -> Unit,
+    private val onRename: (Int, String) -> Unit,
     private val onAccount: (action: String, email: String, pass: String, name: String) -> String,
 ) : NanoHTTPD(port) {
 
@@ -197,9 +210,11 @@ class PhoneServer(
         if (l.isEmpty()) return ""
         val rows = l.mapIndexed { i, s ->
             val what = if (s.type == "xtream") "Xtream · ${esc(s.server)}" else esc(s.url)
-            "<div class=row><div><b>${esc(s.label(i))}</b><br><span class=small>$what</span></div>" +
+            "<div class=item><div class=row><div><b>${esc(s.label(i))}</b><br><span class=small>$what</span></div>" +
                 "<form method=post><input type=hidden name=type value=remove><input type=hidden name=idx value=$i>" +
-                "<button class=del>Quitar</button></form></div>"
+                "<button class=del>Quitar</button></form></div>" +
+                "<form method=post class=rename><input type=hidden name=type value=rename><input type=hidden name=idx value=$i>" +
+                "<input name=name value=\"${esc(s.label(i))}\" maxlength=30><button class=ren>Cambiar nombre</button></form></div>"
         }.joinToString("")
         return "<div class=box><h2>Tus listas</h2>$rows</div>"
     }
@@ -225,6 +240,13 @@ class PhoneServer(
                     r == "confirm" -> page(form(ok("Te hemos enviado un correo a ${esc(email)}. Ábrelo, confirma la cuenta y vuelve aquí para pulsar «Entrar».")))
                     else -> page(form(err(esc(r.removePrefix("error:")))))
                 }
+            }
+            "rename" -> {
+                val i = v("idx").toIntOrNull() ?: -1
+                val name = v("name")
+                if (name.isBlank()) return page(form(err("Escribe un nombre para la lista.")))
+                onRename(i, name)
+                return page(form(ok("Lista renombrada a «${esc(name.take(30))}».")))
             }
             "remove" -> {
                 val i = v("idx").toIntOrNull() ?: -1
@@ -265,7 +287,11 @@ input{width:100%;box-sizing:border-box;padding:14px;margin:6px 0;border-radius:1
 button{width:100%;padding:15px;border:0;border-radius:10px;background:#2f6fed;color:#fff;font-size:17px;margin-top:8px}
 button.alt{background:#263040}
 button.del{width:auto;padding:9px 14px;font-size:14px;background:#7a1f1f;margin:0}
-.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #263040}
+.item{border-top:1px solid #263040;padding:8px 0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.rename{display:flex;gap:8px;align-items:center;margin-top:6px}
+.rename input{margin:0;padding:10px}
+button.ren{width:auto;padding:10px 12px;font-size:14px;background:#263040;margin:0;white-space:nowrap}
 .row div{overflow-wrap:anywhere}
 .err{background:#7a1f1f;padding:10px;border-radius:8px}
 .ok{background:#14532d;padding:10px;border-radius:8px}
