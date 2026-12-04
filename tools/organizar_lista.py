@@ -147,6 +147,21 @@ def pais_de(c):
     return nombre_pais(tc) if len(tc) == 2 else "Internacional"
 
 
+# Canales de pago que a veces se cuelan en las listas públicas como retransmisiones sin
+# permiso (servidores con solo una IP, dyndns o "proxies"). No se incluyen.
+PAGO = re.compile(r"\b(dazn|eurosport|movistar|m\+|laliga|liga de campeones|axn|tnt|amc|sundance|"
+                  r"antena 3|telecinco|cuatro|lasexta|la sexta|mega|nova|neox|fdf|boing|dmax|"
+                  r"calle 13|cosmo|syfy|hollywood|tcm|fox|nat geo|national geographic|"
+                  r"discovery|disney|nickelodeon|espn|sky sports|bein|sport tv|premiere|"
+                  r"sportv|telecine|hbo|playboy)\b")
+HOST_SOSPECHOSO = re.compile(r"^https?://(\d{1,3}(\.\d{1,3}){3}|[^/]*(ddns|dyndns|no-ip|duckdns)[^/]*)(:\d+)?/"
+                             r"|proxy\d*\.php|stmify|voxel-tv|mcquack")
+
+
+def pirata(c):
+    return bool(PAGO.search(clave(c["nombre"]))) and bool(HOST_SOSPECHOSO.search(c["url"]))
+
+
 def orden_categorias(cfg):
     if cfg.get("agrupar") == "pais":
         return None  # se ordena aparte
@@ -272,13 +287,16 @@ def organizar(cfg):
     canales = []
     for url in cfg["fuentes"]:
         canales += parsear(leer(url))
+    excluidos = sum(1 for c in canales if pirata(c))
+    canales = [c for c in canales if not pirata(c)]
     with cf.ThreadPoolExecutor(max_workers=48) as ex:
         estados = list(ex.map(comprobar, canales))
 
     nac_pos = {n: i for i, n in enumerate(cfg.get("nacionales", []))}
     orden = orden_categorias(cfg)
     por_pais = cfg.get("agrupar") == "pais"
-    resumen = {"total": len(canales), "muertos": 0, "repetidos": 0, "por_categoria": {}}
+    resumen = {"total": len(canales) + excluidos, "excluidos_de_pago": excluidos, "muertos": 0,
+               "repetidos": 0, "por_categoria": {}}
     elegidos = {}
     for c, est in zip(canales, estados):
         if est == "muerto":
