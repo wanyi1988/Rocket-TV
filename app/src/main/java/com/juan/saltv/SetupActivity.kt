@@ -68,7 +68,7 @@ class SetupActivity : AppCompatActivity() {
 
         val manual = findViewById<EditText>(R.id.manualUrl)
         findViewById<Button>(R.id.manualSave).setOnClickListener {
-            val url = manual.text.toString().trim()
+            val url = cleanUrl(manual.text.toString())
             if (url.startsWith("http")) {
                 add(Source("m3u", url = url))
                 manual.setText("")
@@ -257,8 +257,8 @@ class PhoneServer(
         }
 
         val src = if (v("type") == "xtream")
-            Source("xtream", server = v("server"), user = v("user"), pass = v("pass"), name = v("name"))
-        else Source("m3u", url = v("url"), name = v("name"))
+            Source("xtream", server = cleanUrl(v("server")), user = v("user"), pass = v("pass"), name = v("name"))
+        else Source("m3u", url = cleanUrl(v("url")), name = v("name"))
         val valid = if (src.type == "xtream") src.server.isNotEmpty() && src.user.isNotEmpty()
         else src.url.startsWith("http")
         if (!valid) return page(form(err("Faltan datos. Revisa los campos.")))

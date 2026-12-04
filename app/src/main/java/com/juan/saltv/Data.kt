@@ -66,6 +66,17 @@ data class Source(
     fun sameAs(o: Source) = type == o.type && url == o.url && server == o.server && user == o.user
 }
 
+/**
+ * Limpia una dirección pegada desde una web o un chat: quita espacios, comillas y el
+ * formato [texto](enlace) que a veces se copia junto con el enlace.
+ */
+fun cleanUrl(raw: String): String {
+    var s = raw.trim().trim('`', '"', '\'', '<', '>')
+    if ("](" in s) s = s.substringBefore("](")
+    s = s.trimStart('[', '(').trimEnd(')', ']', '.', ',')
+    return s.split(Regex("\\s+")).firstOrNull { it.startsWith("http") } ?: s
+}
+
 /** Lista que se está reproduciendo (para cambiar de canal o pasar al siguiente episodio). */
 object Session {
     var items: List<Item> = emptyList()
