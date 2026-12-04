@@ -58,7 +58,13 @@ REGIONAL = [
     "ceuta", "melilla", "leon", "salamanca", "burgos", "valladolid", "vigo", "coruna", "santiago",
     "ourense", "lugo", "pontevedra", "tenerife", "gran canaria", "lanzarote", "fuerteventura",
     "la palma", "marina", "local", "popular tv", "pirineus", "costa", "comarca", "condado",
+    "canaria", "catalunya", "emporda", "safor", "vinalopo", "vall", "ribera", "aranda", "marbella",
+    "estepona", "antequera", "terrassa", "ganes", "donana", "mancha", "bailen", "loma", "maestrat",
+    "mataro", "penedes", "hospitalet", "cardedeu", "linares", "goiena", "piera", "norte",
 ]
+
+# Nombres típicos de teles locales (para las que la lista no trae categoría).
+LOCAL = re.compile(r"\b(tv|tele\w*|television|televisio|canal|rtv|ptv|punt|radio)\b")
 
 CATEGORIAS = {
     "news": "Noticias", "business": "Noticias", "weather": "Noticias",
@@ -85,7 +91,7 @@ def sin_acentos(s):
 def limpiar_nombre(nombre):
     """Quita (720p), [Geo-blocked], [Not 24/7]… del nombre que se ve en la tele."""
     n = re.sub(r"\[[^\]]*\]", "", nombre)
-    n = re.sub(r"\((\d{3,4}p|\d{3,4}i|hd|sd|fhd|uhd|4k)\)", "", n, flags=re.I)
+    n = re.sub(r"\([^)]*\)", "", n)  # (720p), (Spain), (Germany)…
     return re.sub(r"\s+", " ", n).strip(" -·")
 
 
@@ -177,13 +183,15 @@ def categoria(c, estado):
     geo = "geo-blocked" in c["nombre"].lower() or estado == "geo"
     if geo:
         return "Solo desde España"
-    if base in NAC_POS:
+    if base in NAC_POS or base.startswith("tve internacional"):
         return tematica if tematica in TEMATICAS else "Generalistas"
+    if base.startswith("pluto tv") or "x pluto" in base:
+        return tematica or "Cine y series"
     if any(p in base + " " for p in REGIONAL):
         return "Autonómicas y locales"
     if tematica:
         return tematica
-    if "general" in grupos:
+    if "general" in grupos or LOCAL.search(base):
         return "Autonómicas y locales"
     return "Otros"
 
