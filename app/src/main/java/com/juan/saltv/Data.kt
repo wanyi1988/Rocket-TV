@@ -319,8 +319,31 @@ object Repo {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshing = HashSet<String>()
 
+    /** Listas subidas como archivo desde el móvil (url "local:<id>"). */
+    private var uploadsDir: File? = null
+
     fun init(ctx: Context) {
         dir = File(ctx.filesDir, "listas").apply { mkdirs() }
+        uploadsDir = File(ctx.filesDir, "subidas").apply { mkdirs() }
+    }
+
+    fun saveUpload(id: String, text: String) {
+        val d = uploadsDir ?: return
+        File(d, "$id.m3u").writeText(text)
+    }
+
+    fun deleteUpload(id: String) {
+        uploadsDir?.let { File(it, "$id.m3u").delete() }
+    }
+
+    /** Lee un archivo subido; si no está en este aparato, lo recupera de la nube. */
+    private suspend fun readUpload(id: String): String = withContext(Dispatchers.IO) {
+        val f = uploadsDir?.let { File(it, "$id.m3u") }
+        if (f != null && f.exists()) return@withContext f.readText()
+        val t = try { Cloud.getUpload(id) } catch (e: Exception) { null }
+            ?: throw IOException("el archivo subido no está en este aparato ni en tu cuenta")
+        f?.writeText(t)
+        t
     }
 
     fun clear() {
@@ -407,6 +430,12 @@ object Repo {
 
     private suspend fun m3u(src: Source): List<Item> {
         synchronized(m3uCache) { m3uCache[src.url] }?.let { return it }
+        if (src.url.startsWith("local:")) {
+            val text = readUpload(src.url.removePrefix("local:"))
+            val list = withContext(Dispatchers.Default) { M3u.parse(text) }
+            synchronized(m3uCache) { m3uCache[src.url] = list }
+            return list
+        }
         // Vídeo directo (no se descarga: un .ts en directo no termina nunca).
         val path = src.url.substringBefore('?').lowercase()
         if (listOf(".ts", ".mp4", ".mkv", ".avi", ".mpd", ".mp3", ".aac").any { path.endsWith(it) }) {

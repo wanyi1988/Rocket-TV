@@ -60,6 +60,7 @@ class SetupActivity : AppCompatActivity() {
                 onAdd = { src -> add(src) },
                 onRemove = { i -> remove(i) },
                 onRename = { i, name -> rename(i, name) },
+                onUpload = { name, text -> upload(name, text) },
                 onAccount = { action, email, pass, name -> account(action, email, pass, name) },
             ).also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) }
         } catch (e: Exception) {
@@ -119,6 +120,15 @@ class SetupActivity : AppCompatActivity() {
         return list.size
     }
 
+    /** Lista subida como archivo desde el móvil: se guarda en el Fire Stick y una copia en la nube. */
+    private fun upload(name: String, text: String): Int {
+        val id = java.util.UUID.randomUUID().toString()
+        Repo.saveUpload(id, text)
+        val label = name.ifBlank { "Archivo ${store.sources.size + 1}" }.take(30)
+        Cloud.uploadLater(id, label, text)
+        return add(Source("m3u", url = "local:$id", name = label))
+    }
+
     private fun rename(i: Int, name: String) {
         val l = store.sources
         if (i !in l.indices || name.isBlank()) return
@@ -134,6 +144,11 @@ class SetupActivity : AppCompatActivity() {
         val l = store.sources
         if (i !in l.indices) return
         val gone = l[i]
+        if (gone.url.startsWith("local:")) {
+            val id = gone.url.removePrefix("local:")
+            Repo.deleteUpload(id)
+            Cloud.deleteUploadLater(id)
+        }
         val list = l.filterIndexed { j, _ -> j != i }
         store.sources = list
         Repo.clear()
@@ -194,6 +209,7 @@ class PhoneServer(
     private val onAdd: (Source) -> Int,
     private val onRemove: (Int) -> Unit,
     private val onRename: (Int, String) -> Unit,
+    private val onUpload: (String, String) -> Int,
     private val onAccount: (action: String, email: String, pass: String, name: String) -> String,
 ) : NanoHTTPD(port) {
 
@@ -209,7 +225,11 @@ class PhoneServer(
         val l = lists()
         if (l.isEmpty()) return ""
         val rows = l.mapIndexed { i, s ->
-            val what = if (s.type == "xtream") "Xtream · ${esc(s.server)}" else esc(s.url)
+            val what = when {
+                s.type == "xtream" -> "Xtream · ${esc(s.server)}"
+                s.url.startsWith("local:") -> "Archivo subido"
+                else -> esc(s.url)
+            }
             "<div class=item><div class=row><div><b>${esc(s.label(i))}</b><br><span class=small>$what</span></div>" +
                 "<form method=post><input type=hidden name=type value=remove><input type=hidden name=idx value=$i>" +
                 "<button class=del>Quitar</button></form></div>" +
@@ -224,7 +244,8 @@ class PhoneServer(
 
     override fun serve(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         if (session.method != NanoHTTPD.Method.POST) return page(form())
-        try { session.parseBody(HashMap()) } catch (e: Exception) { return page(form(err("No se pudo leer el formulario."))) }
+        val files = HashMap<String, String>()
+        try { session.parseBody(files) } catch (e: Exception) { return page(form(err("No se pudo leer el formulario."))) }
         val p = session.parameters
         fun v(k: String) = p[k]?.firstOrNull()?.trim().orEmpty()
 
@@ -240,6 +261,17 @@ class PhoneServer(
                     r == "confirm" -> page(form(ok("Te hemos enviado un correo a ${esc(email)}. Ábrelo, confirma la cuenta y vuelve aquí para pulsar «Entrar».")))
                     else -> page(form(err(esc(r.removePrefix("error:")))))
                 }
+            }
+            "upload" -> {
+                val path = files["file"] ?: return page(form(err("Elige un archivo .m3u.")))
+                val f = java.io.File(path)
+                if (f.length() > 8L * 1024 * 1024) return page(form(err("El archivo es demasiado grande (máximo 8 MB).")))
+                val text = try { f.readText(Charsets.UTF_8) } catch (e: Exception) { "" }
+                if (!text.contains("#EXTINF")) return page(form(err("Ese archivo no parece una lista m3u.")))
+                val fileName = p["file"]?.firstOrNull().orEmpty().substringBeforeLast('.')
+                val count = onUpload(v("name").ifBlank { fileName }, text)
+                val channels = Regex("#EXTINF").findAll(text).count()
+                return page(form(ok("Archivo subido a la tele: $channels canales. Tienes $count ${if (count == 1) "lista" else "listas"}.")))
             }
             "rename" -> {
                 val i = v("idx").toIntOrNull() ?: -1
@@ -315,6 +347,12 @@ $LISTS
 <input name=name placeholder="Nombre (TDT, Cine, Deportes…)">
 <input name=url type=url placeholder="http://servidor.com/lista.m3u" required>
 <button>Guardar en la tele</button></form></div>
+<div class=box><h2>Subir archivo .m3u</h2>
+<p class=small>Elige una lista guardada en este móvil.</p>
+<form method=post enctype="multipart/form-data"><input type=hidden name=type value=upload>
+<input name=name placeholder="Nombre (Mi lista, Cine…)">
+<input type=file name=file required>
+<button>Subir a la tele</button></form></div>
 <div class=box><h2>Añadir cuenta Xtream</h2>
 <form method=post><input type=hidden name=type value=xtream>
 <input name=name placeholder="Nombre (Cine, Series…)">

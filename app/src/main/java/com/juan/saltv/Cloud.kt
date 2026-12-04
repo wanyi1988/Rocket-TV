@@ -191,6 +191,30 @@ object Cloud {
         scope.launch { try { putSources(l) } catch (e: Exception) { } }
     }
 
+    // ---------- Archivos .m3u subidos ----------
+
+    fun putUpload(id: String, name: String, content: String) {
+        request("/rest/v1/uploads?on_conflict=id", "POST",
+            JSONObject().put("id", id).put("user_id", userId).put("name", name).put("content", content).toString(),
+            token(), "resolution=merge-duplicates")
+    }
+
+    fun getUpload(id: String): String? {
+        if (!loggedIn) return null
+        val arr = JSONArray(request("/rest/v1/uploads?id=eq.$id&select=content", token = token()))
+        return arr.optJSONObject(0)?.optString("content")?.ifBlank { null }
+    }
+
+    fun uploadLater(id: String, name: String, content: String) {
+        if (!loggedIn) return
+        scope.launch { try { putUpload(id, name, content) } catch (e: Exception) { } }
+    }
+
+    fun deleteUploadLater(id: String) {
+        if (!loggedIn) return
+        scope.launch { try { request("/rest/v1/uploads?id=eq.$id", "DELETE", null, token()) } catch (e: Exception) { } }
+    }
+
     // ---------- Sincronizar Mi lista y Seguir viendo ----------
 
     fun pullProfile(store: Store) {
