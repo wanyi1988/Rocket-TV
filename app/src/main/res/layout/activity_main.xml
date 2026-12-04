@@ -5,7 +5,7 @@
 
     <LinearLayout android:id="@+id/menu" android:layout_width="150dp"
         android:layout_height="match_parent" android:orientation="vertical"
-        android:background="#FF0B0E11" android:paddingStart="14dp"
+        android:background="#B30B0E11" android:paddingStart="14dp"
         android:paddingEnd="14dp" android:paddingTop="28dp">
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="Rocket TV" android:textColor="#FF6FA0FF" android:textSize="20sp" android:maxLines="1"
