@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Organiza listas m3u públicas para Rocket TV:
-- categorías en español y en un orden fijo,
+Organiza listas m3u públicas para Rocket TV, una por país:
+- categorías en español y en un orden fijo (las cadenas principales arriba),
 - quita canales repetidos (se queda con el mejor que funcione),
 - quita los enlaces muertos,
-- separa los canales que solo se ven desde España,
+- separa los canales geobloqueados,
 - limpia los nombres.
 
 Uso: python organizar_lista.py CARPETA_DE_SALIDA
@@ -21,50 +21,81 @@ import unicodedata
 import urllib.error
 import urllib.request
 
-# (dirección, nombre del archivo de salida, título)
-LISTAS = [
-    ("https://iptv-org.github.io/iptv/countries/es.m3u", "espana.m3u", "España"),
-]
-
 UA = ("Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7633) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
 
-ORDEN = [
-    "Generalistas", "Noticias", "Deportes", "Cine y series", "Infantil", "Música",
-    "Entretenimiento", "Documentales y cultura", "Autonómicas y locales",
-    "Religión", "Institucionales", "Otros", "Solo desde España",
-]
+# ---------------------------------------------------------------- países
 
-# Canales nacionales, en el orden en que se muestran (nombre ya normalizado).
-NACIONALES = [
-    "la 1", "la 2", "antena 3", "cuatro", "telecinco", "lasexta", "la sexta", "24h",
-    "canal 24 horas", "clan", "teledeporte", "trece", "neox", "nova", "mega", "atreseries",
-    "fdf", "energy", "divinity", "be mad", "bemad", "boing", "dmax", "dkiss", "ten",
-    "paramount network", "gol", "gol play", "real madrid tv", "el toro tv", "disney channel",
-    "tve internacional", "tve", "rtve", "star tve", "dkiss", "bom cine", "squirrel",
+PAISES = [
+    {
+        "pais": "España",
+        "archivo": "espana.m3u",
+        "fuentes": ["https://iptv-org.github.io/iptv/countries/es.m3u"],
+        "locales": "Autonómicas y locales",
+        # Cadenas principales, en el orden en que se muestran (nombre normalizado).
+        "nacionales": [
+            "la 1", "la 2", "antena 3", "cuatro", "telecinco", "lasexta", "la sexta", "24h",
+            "24 horas", "canal 24 horas", "clan", "teledeporte", "trece", "neox", "nova", "mega",
+            "atreseries", "fdf", "energy", "divinity", "be mad", "bemad", "boing", "dmax", "dkiss",
+            "ten", "paramount network", "gol", "gol play", "real madrid tv", "el toro tv",
+            "disney channel", "tve internacional", "tve internacional europe",
+            "tve internacional america", "star tve", "tve star", "bom cine", "squirrel",
+        ],
+        "regional": [
+            "3cat", "tv3", "33 ", "super3", "sx3", "esport3", "canal sur", "andalucia tv", "telemadrid",
+            "la otra", "a punt", "apunt", "ib3", "tpa", "rtpa", "cmm", "castilla-la mancha",
+            "castilla la mancha", "aragon", "tvg", "galicia", "etb", "eitb", "7 region", "7rm", "la 7",
+            "cyl", "castilla y leon", "canaria", "extremadura", "navarra", "nafarroa", "rioja",
+            "cantabria", "asturias", "murcia", "valencia", "mallorca", "menorca", "ibiza", "eivissa",
+            "beteve", "barcelona", "madrid", "sevilla", "malaga", "cordoba", "granada", "cadiz",
+            "huelva", "almeria", "jaen", "bilbao", "donostia", "gipuzkoa", "bizkaia", "zaragoza",
+            "huesca", "teruel", "lleida", "girona", "tarragona", "alicante", "castellon", "elche",
+            "levante", "mediterraneo", "ceuta", "melilla", "leon", "salamanca", "burgos",
+            "valladolid", "vigo", "coruna", "santiago", "ourense", "lugo", "pontevedra", "tenerife",
+            "lanzarote", "fuerteventura", "la palma", "marina", "local", "popular tv", "pirineus",
+            "costa", "comarca", "catalunya", "emporda", "safor", "vinalopo", "vall", "ribera",
+            "aranda", "marbella", "estepona", "antequera", "terrassa", "ganes", "donana", "mancha",
+            "bailen", "loma", "maestrat", "mataro", "penedes", "hospitalet", "cardedeu", "linares",
+            "goiena", "piera", "norte", "101tv", "ptv ",
+        ],
+    },
+    {
+        "pais": "Portugal",
+        "archivo": "portugal.m3u",
+        "fuentes": ["https://iptv-org.github.io/iptv/countries/pt.m3u"],
+        "locales": "Regionales y locales",
+        "nacionales": [
+            "rtp 1", "rtp1", "rtp 2", "rtp2", "sic", "tvi", "rtp 3", "rtp3", "sic noticias",
+            "cnn portugal", "tvi 24", "tvi24", "cmtv", "rtp africa", "rtp internacional",
+            "rtp memoria", "sic internacional", "tvi internacional", "porto canal", "canal 11",
+            "a bola tv", "sport tv", "benfica tv", "sporting tv", "fc porto tv", "kuriakos tv",
+            "canal q", "euronews portugues",
+        ],
+        "regional": [
+            "acores", "madeira", "porto", "lisboa", "braga", "coimbra", "algarve", "minho",
+            "alentejo", "regiao", "local", "rtp acores", "rtp madeira",
+        ],
+    },
+    {
+        "pais": "Brasil",
+        "archivo": "brasil.m3u",
+        "fuentes": ["https://iptv-org.github.io/iptv/countries/br.m3u"],
+        "locales": "Regionales y locales",
+        "nacionales": [
+            "globo", "tv globo", "rede globo", "sbt", "record", "record tv", "band", "tv band",
+            "redetv", "rede tv", "tv cultura", "cultura", "tv brasil", "tv gazeta", "gazeta",
+            "globonews", "globo news", "cnn brasil", "bandnews", "band news", "record news",
+            "jovem pan news", "sbt news", "tv camara", "tv senado", "canal futura", "futura",
+            "rede vida", "cancao nova", "tv aparecida",
+        ],
+        "regional": [
+            "sao paulo", "rio", "minas", "bahia", "parana", "santa catarina", "goias", "ceara",
+            "pernambuco", "amazonas", "para ", "maranhao", "piaui", "paraiba", "alagoas", "sergipe",
+            "espirito santo", "mato grosso", "tocantins", "rondonia", "acre", "amapa", "roraima",
+            "rio grande", "brasilia", "df", "regional", "local", "interior", "norte", "nordeste",
+        ],
+    },
 ]
-NAC_POS = {n: i for i, n in enumerate(NACIONALES)}
-
-# Pistas de cadenas autonómicas y locales.
-REGIONAL = [
-    "3cat", "tv3", "33 ", "super3", "canal sur", "andalucia tv", "telemadrid", "la otra",
-    "a punt", "apunt", "ib3", "tpa", "rtpa", "cmm", "castilla-la mancha", "castilla la mancha",
-    "aragon", "tvg", "galicia", "etb", "eitb", "7 region", "7rm", "la 7", "cyl", "castilla y leon",
-    "canarias", "extremadura", "navarra", "nafarroa", "rioja", "cantabria", "asturias", "murcia",
-    "valencia", "valencian", "mallorca", "menorca", "ibiza", "eivissa", "beteve", "barcelona",
-    "madrid", "sevilla", "malaga", "cordoba", "granada", "cadiz", "huelva", "almeria", "jaen",
-    "bilbao", "donostia", "gipuzkoa", "bizkaia", "zaragoza", "huesca", "teruel", "lleida",
-    "girona", "tarragona", "alicante", "castellon", "elche", "levante", "mediterraneo",
-    "ceuta", "melilla", "leon", "salamanca", "burgos", "valladolid", "vigo", "coruna", "santiago",
-    "ourense", "lugo", "pontevedra", "tenerife", "gran canaria", "lanzarote", "fuerteventura",
-    "la palma", "marina", "local", "popular tv", "pirineus", "costa", "comarca", "condado",
-    "canaria", "catalunya", "emporda", "safor", "vinalopo", "vall", "ribera", "aranda", "marbella",
-    "estepona", "antequera", "terrassa", "ganes", "donana", "mancha", "bailen", "loma", "maestrat",
-    "mataro", "penedes", "hospitalet", "cardedeu", "linares", "goiena", "piera", "norte",
-]
-
-# Nombres típicos de teles locales (para las que la lista no trae categoría).
-LOCAL = re.compile(r"\b(tv|tele\w*|television|televisio|canal|rtv|ptv|punt|radio)\b")
 
 CATEGORIAS = {
     "news": "Noticias", "business": "Noticias", "weather": "Noticias",
@@ -83,22 +114,32 @@ CATEGORIAS = {
 }
 TEMATICAS = {"Noticias", "Deportes", "Infantil", "Música", "Cine y series"}
 
+# Nombres típicos de teles locales (para las que la lista no trae categoría).
+LOCAL = re.compile(r"\b(tv|tele\w*|television|televisio|televisao|canal|rtv|ptv|punt|radio|rede)\b")
+
+
+def orden_categorias(cfg):
+    return ["Generalistas", "Noticias", "Deportes", "Cine y series", "Infantil", "Música",
+            "Entretenimiento", "Documentales y cultura", cfg["locales"], "Religión",
+            "Institucionales", "Otros", f"Solo desde {cfg['pais']}"]
+
+
+# ---------------------------------------------------------------- utilidades
 
 def sin_acentos(s):
     return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
 
 
 def limpiar_nombre(nombre):
-    """Quita (720p), [Geo-blocked], [Not 24/7]… del nombre que se ve en la tele."""
+    """Quita (720p), (Spain), [Geo-blocked], [Not 24/7]… del nombre que se ve en la tele."""
     n = re.sub(r"\[[^\]]*\]", "", nombre)
-    n = re.sub(r"\([^)]*\)", "", n)  # (720p), (Spain), (Germany)…
+    n = re.sub(r"\([^)]*\)", "", n)
     return re.sub(r"\s+", " ", n).strip(" -·")
 
 
 def clave(nombre):
     """Nombre normalizado para detectar repetidos y reconocer canales."""
     n = sin_acentos(limpiar_nombre(nombre)).lower()
-    n = re.sub(r"\([^)]*\)", "", n)
     n = re.sub(r"\b(hd|fhd|uhd|sd|4k)\b", "", n)
     return re.sub(r"\s+", " ", n).strip()
 
@@ -147,11 +188,9 @@ def cabeceras(c):
 
 def comprobar(c):
     """'ok', 'geo' (prohibido desde aquí), 'muerto' o 'duda' (no se pudo saber: se conserva)."""
-    url = c["url"]
     try:
-        req = urllib.request.Request(url, headers=cabeceras(c))
-        ctx = ssl.create_default_context()
-        with urllib.request.urlopen(req, timeout=12, context=ctx) as r:
+        req = urllib.request.Request(c["url"], headers=cabeceras(c))
+        with urllib.request.urlopen(req, timeout=12, context=ssl.create_default_context()) as r:
             datos = r.read(4096)
             tipo = (r.headers.get("Content-Type") or "").lower()
             if b"#EXTM3U" in datos or "mpegurl" in tipo or "video" in tipo or "octet-stream" in tipo:
@@ -166,40 +205,43 @@ def comprobar(c):
             return "muerto"
         return "duda"
     except urllib.error.URLError as e:
-        r = e.reason
-        if isinstance(r, socket.gaierror) or isinstance(r, ConnectionRefusedError):
+        if isinstance(e.reason, (socket.gaierror, ConnectionRefusedError)):
             return "muerto"
-        return "duda"
-    except (socket.timeout, TimeoutError):
         return "duda"
     except Exception:
         return "duda"
 
 
-def categoria(c, estado):
+def categoria(c, estado, cfg, nac_pos):
     base = clave(c["nombre"])
     grupos = [g.strip().lower() for g in c["attrs"].get("group-title", "").split(";") if g.strip()]
     tematica = next((CATEGORIAS[g] for g in grupos if g in CATEGORIAS), None)
-    geo = "geo-blocked" in c["nombre"].lower() or estado == "geo"
-    if geo:
-        return "Solo desde España"
-    if base in NAC_POS or base.startswith("tve internacional"):
+    if "geo-blocked" in c["nombre"].lower() or estado == "geo":
+        return f"Solo desde {cfg['pais']}"
+    if base in nac_pos or base.startswith("tve internacional"):
         return tematica if tematica in TEMATICAS else "Generalistas"
     if base.startswith("pluto tv") or "x pluto" in base:
         return tematica or "Cine y series"
-    if any(p in base + " " for p in REGIONAL):
-        return "Autonómicas y locales"
+    if any(re.search(r"\b" + re.escape(p.strip()) + r"\b", base) for p in cfg["regional"]):
+        return cfg["locales"]
     if tematica:
         return tematica
     if "general" in grupos or LOCAL.search(base):
-        return "Autonómicas y locales"
+        return cfg["locales"]
     return "Otros"
 
 
-def organizar(url):
-    canales = parsear(leer(url))
+# ---------------------------------------------------------------- proceso
+
+def organizar(cfg):
+    canales = []
+    for url in cfg["fuentes"]:
+        canales += parsear(leer(url))
     with cf.ThreadPoolExecutor(max_workers=48) as ex:
         estados = list(ex.map(comprobar, canales))
+
+    nac_pos = {n: i for i, n in enumerate(cfg["nacionales"])}
+    orden = orden_categorias(cfg)
     resumen = {"total": len(canales), "muertos": 0, "repetidos": 0, "por_categoria": {}}
     elegidos = {}
     for c, est in zip(canales, estados):
@@ -207,7 +249,7 @@ def organizar(url):
             resumen["muertos"] += 1
             continue
         c["estado"] = est
-        c["categoria"] = categoria(c, est)
+        c["categoria"] = categoria(c, est, cfg, nac_pos)
         k = clave(c["nombre"]) or c["url"]
         # Mejor: que funcione, que no esté geobloqueado y con más resolución.
         geo_tag = "geo-blocked" in c["nombre"].lower()
@@ -219,13 +261,10 @@ def organizar(url):
             elegidos[k] = (puntos, c)
         else:
             resumen["repetidos"] += 1
+
     finales = [c for _, c in elegidos.values()]
-
-    def orden(c):
-        k = clave(c["nombre"])
-        return (ORDEN.index(c["categoria"]), NAC_POS.get(k, 999), sin_acentos(k))
-
-    finales.sort(key=orden)
+    finales.sort(key=lambda c: (orden.index(c["categoria"]), nac_pos.get(clave(c["nombre"]), 999),
+                                sin_acentos(clave(c["nombre"]))))
     lineas = ["#EXTM3U"]
     for c in finales:
         a = c["attrs"]
@@ -248,12 +287,16 @@ def main():
     salida = sys.argv[1] if len(sys.argv) > 1 else "salida"
     os.makedirs(salida, exist_ok=True)
     informe = {}
-    for url, archivo, titulo in LISTAS:
-        texto, resumen = organizar(url)
-        with open(os.path.join(salida, archivo), "w", encoding="utf-8") as f:
+    for cfg in PAISES:
+        try:
+            texto, resumen = organizar(cfg)
+        except Exception as e:  # si una fuente falla, las demás siguen
+            print(cfg["pais"], "ERROR", e)
+            continue
+        with open(os.path.join(salida, cfg["archivo"]), "w", encoding="utf-8") as f:
             f.write(texto)
-        informe[titulo] = resumen
-        print(titulo, json.dumps(resumen, ensure_ascii=False))
+        informe[cfg["pais"]] = resumen
+        print(cfg["pais"], json.dumps(resumen, ensure_ascii=False))
     with open(os.path.join(salida, "resumen.json"), "w", encoding="utf-8") as f:
         json.dump(informe, f, ensure_ascii=False, indent=2)
     with open(os.path.join(salida, "README.md"), "w", encoding="utf-8") as f:

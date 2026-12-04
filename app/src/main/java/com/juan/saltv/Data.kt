@@ -461,7 +461,7 @@ object Repo {
         val src = sources.getOrNull(i) ?: return emptyList()
         val l = if (src.type == "xtream") Xtream(src).items(section, cat)
         else m3u(src).filter { it.kind == sectionKind(section) && it.group == cat }
-        return l.map { it.copy(src = i) }
+        return l.map { tag(it, i, sources) }
     }
 
     suspend fun seriesInfo(sources: List<Source>, series: Item): Pair<Details, List<Item>> {
@@ -478,6 +478,15 @@ object Repo {
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Details() }
     }
 
+    /**
+     * Marca de qué lista viene cada canal. Con varias listas, la categoría lleva delante
+     * el nombre de la lista ("España · Noticias") para que no se mezclen entre países.
+     */
+    private fun tag(it: Item, i: Int, sources: List<Source>): Item {
+        val g = if (sources.size > 1 && it.group.isNotBlank()) "${sources[i].label(i)} · ${it.group}" else it.group
+        return it.copy(src = i, group = g)
+    }
+
     /** Todo el contenido de un tipo en todas las listas (para buscar, zapping y "añadidos recientemente"). */
     private suspend fun all(sources: List<Source>, section: Kind): List<Item> {
         synchronized(allCache) { allCache[section] }?.let { return it }
@@ -486,7 +495,7 @@ object Repo {
             try {
                 val part = if (src.type == "xtream") Xtream(src).items(section, "")
                 else m3u(src).filter { it.kind == sectionKind(section) }
-                part.mapTo(l) { it.copy(src = i) }
+                part.mapTo(l) { tag(it, i, sources) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
         }
         synchronized(allCache) { allCache[section] = l }
