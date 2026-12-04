@@ -34,9 +34,13 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var view: PlayerView
     private lateinit var store: Store
     private lateinit var http: DefaultHttpDataSource.Factory
+    /** Lista activa (la categoría desde la que elegiste el canal): ↑/↓ se mueven por ella. */
     private var items: List<Item> = emptyList()
+    /** Todos los canales con los que se abrió el reproductor. */
+    private var all: List<Item> = emptyList()
+    private var activeName = ""
+    private var lastItem: Item? = null
     private var index = 0
-    private var lastIndex = -1
     private var triedHls = false
     private val handler = Handler(Looper.getMainLooper())
 
@@ -49,6 +53,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var errorHint: TextView
     private lateinit var channelPanel: View
     private lateinit var channelList: RecyclerView
+    private lateinit var groupList: RecyclerView
+    private val groups = GroupAdapter()
     private lateinit var sleepWarn: TextView
     private val channels = ChannelAdapter()
 
@@ -85,6 +91,7 @@ class PlayerActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = Store(this)
         items = Session.items
+        all = items
         index = Session.index
         if (items.isEmpty()) { finish(); return }
 
@@ -105,6 +112,10 @@ class PlayerActivity : AppCompatActivity() {
         channelList.layoutManager = LinearLayoutManager(this)
         channelList.adapter = channels
         channelList.itemAnimator = null
+        groupList = findViewById(R.id.groupList)
+        groupList.layoutManager = LinearLayoutManager(this)
+        groupList.adapter = groups
+        groupList.itemAnimator = null
 
         http = DefaultHttpDataSource.Factory()
             .setUserAgent(USER_AGENT)
@@ -147,10 +158,10 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---------- Reproducción ----------
 
-    private fun play(i: Int) {
+    private fun play(i: Int, prev: Item? = current) {
         if (i !in items.indices) return
         save()
-        if (i != index) lastIndex = index
+        if (prev != null && prev != items[i]) lastItem = prev
         index = i
         triedHls = false
         errorBox.visibility = View.GONE
@@ -161,7 +172,7 @@ class PlayerActivity : AppCompatActivity() {
         player.setMediaItem(MediaItem.fromUri(it.url), start)
         player.prepare()
         player.playWhenReady = true
-        channels.setCurrent(i)
+        channels.notifyDataSetChanged()
         // En directo no hay que avanzar ni retroceder, y la barra no debe tapar el canal.
         val live = it.kind == Kind.LIVE
         view.setShowFastForwardButton(!live)
@@ -194,10 +205,11 @@ class PlayerActivity : AppCompatActivity() {
     private fun showBanner(it: Item, start: Long, shownIndex: Int = index) {
         if (it.kind == Kind.LIVE) {
             bannerTitle.text = "${shownIndex + 1}   ${it.name}"
-            val last = items.getOrNull(lastIndex)
+            val last = lastItem
             bannerSub.text = buildString {
-                append("OK: lista de canales   ·   Menú: opciones")
-                if (last != null && lastIndex != index) append("\n←  volver a ${last.name}")
+                if (activeName.isNotBlank()) append(activeName).append("   ·   ")
+                append("OK: canales y categorías   ·   Menú: opciones")
+                if (last != null && last != it) append("\n←  volver a ${last.name}")
             }
         } else {
             bannerTitle.text = it.name
@@ -342,8 +354,7 @@ class PlayerActivity : AppCompatActivity() {
                             showChannels(); return true
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (lastIndex in items.indices && lastIndex != index) play(lastIndex)
-                            else toast("Aún no has visto otro canal")
+                            goBackToLast()
                             return true
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -363,16 +374,53 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-    // ---------- Lista de canales ----------
+    // ---------- Lista de canales y categorías ----------
+
+    private class Group(val name: String, val items: List<Item>)
+
+    /** Vuelve al último canal que viste (aunque sea de otra categoría). */
+    private fun goBackToLast() {
+        val last = lastItem
+        if (last == null || last == current) { toast("Aún no has visto otro canal"); return }
+        val prev = current
+        var pos = items.indexOf(last)
+        if (pos < 0) {
+            items = all
+            activeName = ""
+            pos = items.indexOf(last)
+            if (pos < 0) { items = listOf(last); pos = 0 }
+        }
+        play(pos, prev)
+    }
+
+    private fun buildGroups(): List<Group> {
+        val favKeys = store.favKeys()
+        val favs = store.favorites().filter { it.kind == Kind.LIVE }
+            .map { f -> all.firstOrNull { store.favKey(it) == store.favKey(f) } ?: f }
+        val out = ArrayList<Group>()
+        if (favs.isNotEmpty()) out.add(Group("★ Mi lista", favs))
+        out.add(Group("Todos los canales", all))
+        all.map { it.group }.filter { it.isNotBlank() }.distinct().forEach { g ->
+            out.add(Group(g, all.filter { it.group == g }))
+        }
+        channels.favs = favKeys
+        return out
+    }
 
     private fun showChannels() {
-        channels.favs = store.favKeys()
-        channels.notifyDataSetChanged()
+        val gs = buildGroups()
+        groups.submit(gs)
+        // Empieza en la categoría activa (o en "Todos").
+        val active = gs.indexOfFirst { it.name == activeName }.let { if (it < 0) gs.indexOfFirst { g -> g.items === all } else it }
+            .coerceAtLeast(0)
+        groups.selected = active
+        channels.show(gs[active])
         banner.visibility = View.GONE
         channelPanel.visibility = View.VISIBLE
-        val lm = channelList.layoutManager as LinearLayoutManager
-        lm.scrollToPositionWithOffset(index, 200)
-        channelList.post { channelList.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus() }
+        val pos = gs[active].items.indexOf(current).coerceAtLeast(0)
+        (groupList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(active, 120)
+        (channelList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(pos, 200)
+        channelList.post { channelList.findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus() }
     }
 
     private fun hideChannels() {
@@ -380,15 +428,58 @@ class PlayerActivity : AppCompatActivity() {
         view.requestFocus()
     }
 
+    /** Columna izquierda: categorías. Al ponerte encima se ven sus canales a la derecha. */
+    inner class GroupAdapter : RecyclerView.Adapter<GroupAdapter.VH>() {
+        private var list: List<Group> = emptyList()
+        var selected = 0
+
+        fun submit(l: List<Group>) {
+            list = l
+            notifyDataSetChanged()
+        }
+
+        inner class VH(val tv: TextView) : RecyclerView.ViewHolder(tv)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val tv = LayoutInflater.from(parent.context).inflate(R.layout.item_channel, parent, false) as TextView
+            val h = VH(tv)
+            tv.setOnFocusChangeListener { _, f ->
+                val p = h.bindingAdapterPosition
+                if (f && p != RecyclerView.NO_POSITION && p != selected) {
+                    val old = selected
+                    selected = p
+                    notifyItemChanged(old)
+                    notifyItemChanged(p)
+                    channels.show(list[p])
+                    channelList.scrollToPosition(0)
+                }
+            }
+            tv.setOnClickListener {
+                // OK sobre una categoría: salta a su primer canal.
+                channelList.post { channelList.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+            }
+            return h
+        }
+
+        override fun getItemCount() = list.size
+
+        override fun onBindViewHolder(h: VH, position: Int) {
+            val g = list[position]
+            h.tv.text = "${g.name}  (${g.items.size})"
+            h.tv.isSelected = position == selected
+        }
+    }
+
+    /** Columna derecha: canales de la categoría elegida. */
     inner class ChannelAdapter : RecyclerView.Adapter<ChannelAdapter.VH>() {
-        private var cur = 0
+        private var group: Group? = null
+        private var shown: List<Item> = emptyList()
         var favs: Set<String> = emptySet()
 
-        fun setCurrent(i: Int) {
-            val old = cur
-            cur = i
-            notifyItemChanged(old)
-            notifyItemChanged(i)
+        fun show(g: Group) {
+            group = g
+            shown = g.items
+            notifyDataSetChanged()
         }
 
         inner class VH(val tv: TextView) : RecyclerView.ViewHolder(tv)
@@ -398,30 +489,50 @@ class PlayerActivity : AppCompatActivity() {
             val h = VH(tv)
             tv.setOnClickListener {
                 val p = h.bindingAdapterPosition
-                if (p != RecyclerView.NO_POSITION) {
+                val g = group
+                if (p != RecyclerView.NO_POSITION && g != null) {
                     hideChannels()
-                    play(p)
+                    val prev = current
+                    items = g.items
+                    activeName = if (g.items === all) "" else g.name
+                    play(p, prev)
                 }
+            }
+            // ← desde un canal: vuelve a la categoría marcada (no a la que quede al lado).
+            tv.setOnKeyListener { _, code, ev ->
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT && ev.action == KeyEvent.ACTION_DOWN) {
+                    val sel = groups.selected
+                    val vh = groupList.findViewHolderForAdapterPosition(sel)
+                    if (vh != null) vh.itemView.requestFocus()
+                    else {
+                        groupList.scrollToPosition(sel)
+                        groupList.post { groupList.findViewHolderForAdapterPosition(sel)?.itemView?.requestFocus() }
+                    }
+                    true
+                } else false
             }
             tv.setOnLongClickListener {
                 val p = h.bindingAdapterPosition
-                if (p != RecyclerView.NO_POSITION) ItemMenu.show(this@PlayerActivity, items[p]) {
-                    favs = store.favKeys()
-                    notifyItemChanged(p)
+                if (p != RecyclerView.NO_POSITION) ItemMenu.show(this@PlayerActivity, shown[p]) {
+                    val keepGroup = groups.selected
+                    val gs = buildGroups()
+                    groups.submit(gs)
+                    val sel = keepGroup.coerceIn(0, gs.size - 1)
+                    groups.selected = sel
+                    show(gs[sel])
                 }
                 true
             }
             return h
         }
 
-        override fun getItemCount() = items.size
+        override fun getItemCount() = shown.size
 
         override fun onBindViewHolder(h: VH, position: Int) {
-            val it = items[position]
-            val newGroup = it.group.isNotBlank() && (position == 0 || items[position - 1].group != it.group)
+            val it = shown[position]
             val star = if (store.favKey(it) in favs) "★ " else ""
-            h.tv.text = if (newGroup) "${position + 1}   $star${it.name}      · ${it.group}" else "${position + 1}   $star${it.name}"
-            h.tv.isSelected = position == cur
+            h.tv.text = "${position + 1}   $star${it.name}"
+            h.tv.isSelected = it == current
         }
     }
 
@@ -431,7 +542,7 @@ class PlayerActivity : AppCompatActivity() {
         val opts = ArrayList<Pair<String, () -> Unit>>()
         val left = if (sleepAt > 0) "  (quedan ${(sleepAt - System.currentTimeMillis()) / 60_000 + 1} min)" else ""
         opts.add("Temporizador de apagado$left" to { chooseSleep() })
-        if (isLive) opts.add("Lista de canales" to { showChannels() })
+        if (isLive) opts.add("Canales y categorías" to { showChannels() })
         opts.add("Audio y subtítulos" to { view.showController() })
         AlertDialog.Builder(this)
             .setTitle("Opciones")
