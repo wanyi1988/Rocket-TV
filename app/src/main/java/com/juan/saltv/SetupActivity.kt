@@ -10,6 +10,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
@@ -17,26 +18,35 @@ import fi.iki.elonen.NanoHTTPD
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
-/** Pantalla de la tele con el QR: desde el móvil se inicia sesión o se añade la lista. */
+/** Pantalla de la tele con el QR: desde el móvil se inicia sesión y se añaden o quitan listas. */
 class SetupActivity : AppCompatActivity() {
 
     private var server: PhoneServer? = null
+    private lateinit var store: Store
+    private lateinit var statusView: TextView
+    /** Se han cambiado las listas en esta visita (al salir hay que recargar todo). */
+    private var changed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_setup)
+        store = Store(this)
+        statusView = findViewById(R.id.setupStatus)
 
         val accountMode = intent.getBooleanExtra("account", false)
+        val hasLists = store.sources.isNotEmpty()
         findViewById<TextView>(R.id.setupTitle).text = when {
             accountMode -> "Inicia sesión desde el móvil"
+            hasLists -> "Mis listas"
             Cloud.enabled && !Cloud.loggedIn -> "Inicia sesión o añade tu lista desde el móvil"
             else -> "Añade tu lista desde el móvil"
         }
-        if (Cloud.enabled) {
-            findViewById<TextView>(R.id.step3).text =
-                if (Cloud.loggedIn) "3. Pega tu lista m3u o tus datos Xtream y pulsa Guardar."
-                else "3. Inicia sesión (o crea tu cuenta) para recuperar todo, o pega directamente tu lista."
+        findViewById<TextView>(R.id.step3).text = when {
+            hasLists -> "3. Desde el móvil puedes añadir otra lista (ponle un nombre: TDT, Cine…) o quitar una."
+            Cloud.enabled && !Cloud.loggedIn -> "3. Inicia sesión (o crea tu cuenta) para recuperar todo, o pega directamente tu lista."
+            else -> "3. Pega tu lista m3u o tus datos Xtream y pulsa Guardar."
         }
+        showLists()
 
         val ip = localIp()
         val address = if (ip != null) "http://$ip:$PORT" else "Sin wifi"
@@ -46,7 +56,9 @@ class SetupActivity : AppCompatActivity() {
         try {
             server = PhoneServer(
                 PORT,
-                onSave = { src -> runOnUiThread { saved(src) } },
+                lists = { store.sources },
+                onAdd = { src -> add(src) },
+                onRemove = { i -> remove(i) },
                 onAccount = { action, email, pass, name -> account(action, email, pass, name) },
             ).also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) }
         } catch (e: Exception) {
@@ -56,9 +68,28 @@ class SetupActivity : AppCompatActivity() {
         val manual = findViewById<EditText>(R.id.manualUrl)
         findViewById<Button>(R.id.manualSave).setOnClickListener {
             val url = manual.text.toString().trim()
-            if (url.startsWith("http")) saved(Source("m3u", url = url))
-            else Toast.makeText(this, "La dirección debe empezar por http", Toast.LENGTH_SHORT).show()
+            if (url.startsWith("http")) {
+                add(Source("m3u", url = url))
+                manual.setText("")
+            } else Toast.makeText(this, "La dirección debe empezar por http", Toast.LENGTH_SHORT).show()
         }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (changed && store.sources.isNotEmpty()) goOn() else finish()
+            }
+        })
+    }
+
+    private fun showLists(extra: String? = null) {
+        val l = store.sources
+        val text = buildString {
+            if (extra != null) append(extra).append("\n")
+            if (l.isNotEmpty()) append("Tus listas: ").append(l.mapIndexed { i, s -> s.label(i) }.joinToString("  ·  "))
+            if (changed) append("\nPulsa Atrás para volver con las listas nuevas.")
+        }
+        statusView.text = text
+        statusView.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
     }
 
     /** Siguiente pantalla: elegir perfil (si hay cuenta) o la principal. */
@@ -70,12 +101,33 @@ class SetupActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun saved(src: Source) {
-        Store(this).source = src
+    /** Añade (o sustituye, si ya estaba) una lista. Devuelve cuántas hay ahora. */
+    private fun add(src: Source): Int {
+        val before = store.sources
+        val first = before.isEmpty()
+        val named = if (src.name.isBlank()) src.copy(name = src.label(before.size)) else src
+        val list = before.filterNot { it.sameAs(named) } + named
+        store.sources = list
         Repo.clear()
-        Cloud.pushSourceLater(src)
-        Toast.makeText(this, "Lista guardada", Toast.LENGTH_SHORT).show()
-        goOn()
+        Cloud.pushSourcesLater(list)
+        changed = true
+        runOnUiThread {
+            Toast.makeText(this, "Lista «${named.name}» guardada", Toast.LENGTH_SHORT).show()
+            if (first) goOn() else showLists("✓ Lista «${named.name}» añadida.")
+        }
+        return list.size
+    }
+
+    private fun remove(i: Int) {
+        val l = store.sources
+        if (i !in l.indices) return
+        val gone = l[i]
+        val list = l.filterIndexed { j, _ -> j != i }
+        store.sources = list
+        Repo.clear()
+        Cloud.pushSourcesLater(list)
+        changed = true
+        runOnUiThread { showLists("Lista «${gone.label(i)}» quitada.") }
     }
 
     /**
@@ -89,16 +141,12 @@ class SetupActivity : AppCompatActivity() {
             if (action != "signup") Cloud.signIn(email, pass)
             Cloud.pendingName = name
             Session.profileChosen = false
-            val src = Cloud.afterLogin(Store(this))
+            val lists = Cloud.afterLogin(store)
             runOnUiThread {
-                if (src != null) goOn()
-                else {
-                    val st = findViewById<TextView>(R.id.setupStatus)
-                    st.text = "✓ Sesión iniciada como ${Cloud.email}. Ahora añade tu lista desde el móvil."
-                    st.visibility = View.VISIBLE
-                }
+                if (lists.isNotEmpty()) goOn()
+                else showLists("✓ Sesión iniciada como ${Cloud.email}. Ahora añade tu lista desde el móvil.")
             }
-            if (src != null) "done" else "need_list"
+            if (lists.isNotEmpty()) "done" else "need_list"
         }
     } catch (e: Exception) {
         "error:" + (e.message ?: "error de conexión")
@@ -127,10 +175,12 @@ class SetupActivity : AppCompatActivity() {
     companion object { const val PORT = 8080 }
 }
 
-/** Mini servidor web en la tele: el móvil abre la página para iniciar sesión o enviar la lista. */
+/** Mini servidor web en la tele: el móvil abre la página para iniciar sesión y gestionar las listas. */
 class PhoneServer(
     port: Int,
-    private val onSave: (Source) -> Unit,
+    private val lists: () -> List<Source>,
+    private val onAdd: (Source) -> Int,
+    private val onRemove: (Int) -> Unit,
     private val onAccount: (action: String, email: String, pass: String, name: String) -> String,
 ) : NanoHTTPD(port) {
 
@@ -142,7 +192,20 @@ class PhoneServer(
         else -> ACCOUNT
     }
 
-    private fun form(msg: String = "") = FORM.replace(MSG, msg).replace(ACC, accountBox())
+    private fun listsBox(): String {
+        val l = lists()
+        if (l.isEmpty()) return ""
+        val rows = l.mapIndexed { i, s ->
+            val what = if (s.type == "xtream") "Xtream · ${esc(s.server)}" else esc(s.url)
+            "<div class=row><div><b>${esc(s.label(i))}</b><br><span class=small>$what</span></div>" +
+                "<form method=post><input type=hidden name=type value=remove><input type=hidden name=idx value=$i>" +
+                "<button class=del>Quitar</button></form></div>"
+        }.joinToString("")
+        return "<div class=box><h2>Tus listas</h2>$rows</div>"
+    }
+
+    private fun form(msg: String = "") =
+        FORM.replace(MSG, msg).replace(ACC, accountBox()).replace(LISTS, listsBox())
 
     override fun serve(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         if (session.method != NanoHTTPD.Method.POST) return page(form())
@@ -150,27 +213,36 @@ class PhoneServer(
         val p = session.parameters
         fun v(k: String) = p[k]?.firstOrNull()?.trim().orEmpty()
 
-        if (v("type") == "account") {
-            val email = v("email")
-            val pass = p["pass"]?.firstOrNull().orEmpty()
-            if (email.isBlank() || pass.isBlank()) return page(form(err("Escribe tu correo y tu contraseña.")))
-            val r = onAccount(v("action"), email, pass, v("name"))
-            return when {
-                r == "done" -> page(done("Sesión iniciada. Ya puedes mirar la tele."))
-                r == "need_list" -> page(form(ok("Sesión iniciada como ${esc(email)}. Ahora añade tu lista aquí abajo.")))
-                r == "confirm" -> page(form(ok("Te hemos enviado un correo a ${esc(email)}. Ábrelo, confirma la cuenta y vuelve aquí para pulsar «Entrar».")))
-                else -> page(form(err(esc(r.removePrefix("error:")))))
+        when (v("type")) {
+            "account" -> {
+                val email = v("email")
+                val pass = p["pass"]?.firstOrNull().orEmpty()
+                if (email.isBlank() || pass.isBlank()) return page(form(err("Escribe tu correo y tu contraseña.")))
+                val r = onAccount(v("action"), email, pass, v("name"))
+                return when {
+                    r == "done" -> page(done("Sesión iniciada. Ya puedes mirar la tele."))
+                    r == "need_list" -> page(form(ok("Sesión iniciada como ${esc(email)}. Ahora añade tu lista aquí abajo.")))
+                    r == "confirm" -> page(form(ok("Te hemos enviado un correo a ${esc(email)}. Ábrelo, confirma la cuenta y vuelve aquí para pulsar «Entrar».")))
+                    else -> page(form(err(esc(r.removePrefix("error:")))))
+                }
+            }
+            "remove" -> {
+                val i = v("idx").toIntOrNull() ?: -1
+                val name = lists().getOrNull(i)?.label(i) ?: ""
+                onRemove(i)
+                return page(form(ok("Lista «${esc(name)}» quitada.")))
             }
         }
 
         val src = if (v("type") == "xtream")
-            Source("xtream", server = v("server"), user = v("user"), pass = v("pass"))
-        else Source("m3u", url = v("url"))
+            Source("xtream", server = v("server"), user = v("user"), pass = v("pass"), name = v("name"))
+        else Source("m3u", url = v("url"), name = v("name"))
         val valid = if (src.type == "xtream") src.server.isNotEmpty() && src.user.isNotEmpty()
         else src.url.startsWith("http")
         if (!valid) return page(form(err("Faltan datos. Revisa los campos.")))
-        onSave(src)
-        return page(done("La lista ya está en la tele. Puedes cerrar esta página."))
+        val count = onAdd(src)
+        return page(form(ok("Lista guardada en la tele. Tienes $count ${if (count == 1) "lista" else "listas"}. " +
+            "Puedes añadir otra o cerrar esta página.")))
     }
 
     private fun err(t: String) = "<p class=err>$t</p>"
@@ -182,6 +254,7 @@ class PhoneServer(
     private companion object {
         const val MSG = "<!--MSG-->"
         const val ACC = "<!--ACCOUNT-->"
+        const val LISTS = "<!--LISTS-->"
         const val STYLE = """
 <meta name=viewport content="width=device-width,initial-scale=1">
 <style>
@@ -191,13 +264,16 @@ p{line-height:1.4}
 input{width:100%;box-sizing:border-box;padding:14px;margin:6px 0;border-radius:10px;border:0;font-size:16px}
 button{width:100%;padding:15px;border:0;border-radius:10px;background:#2f6fed;color:#fff;font-size:17px;margin-top:8px}
 button.alt{background:#263040}
+button.del{width:auto;padding:9px 14px;font-size:14px;background:#7a1f1f;margin:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #263040}
+.row div{overflow-wrap:anywhere}
 .err{background:#7a1f1f;padding:10px;border-radius:8px}
 .ok{background:#14532d;padding:10px;border-radius:8px}
 .box{background:#1c232b;padding:16px;border-radius:14px;margin-top:12px}
 .small{color:#9aa7b4;font-size:13px}
 </style>"""
         const val ACCOUNT = """<div class=box><h2>Cuenta Rocket TV</h2>
-<p class=small>Inicia sesión para recuperar tu lista, Mi lista y «Seguir viendo» en cualquier Fire Stick.</p>
+<p class=small>Inicia sesión para recuperar tus listas, Mi lista y «Seguir viendo» en cualquier Fire Stick.</p>
 <form method=post><input type=hidden name=type value=account>
 <input name=email type=email placeholder="Correo electrónico" autocapitalize=off required>
 <input name=pass type=password placeholder="Contraseña (mínimo 6 caracteres)" required>
@@ -207,12 +283,15 @@ button.alt{background:#263040}
         const val FORM = """<!doctype html><html><head><meta charset=utf-8>$STYLE<title>Rocket TV</title></head><body>
 <h1>Rocket TV</h1>$MSG
 $ACC
-<div class=box><h2>Lista m3u</h2>
+$LISTS
+<div class=box><h2>Añadir lista m3u</h2>
 <form method=post><input type=hidden name=type value=m3u>
+<input name=name placeholder="Nombre (TDT, Cine, Deportes…)">
 <input name=url type=url placeholder="http://servidor.com/lista.m3u" required>
 <button>Guardar en la tele</button></form></div>
-<div class=box><h2>Cuenta Xtream</h2>
+<div class=box><h2>Añadir cuenta Xtream</h2>
 <form method=post><input type=hidden name=type value=xtream>
+<input name=name placeholder="Nombre (Cine, Series…)">
 <input name=server placeholder="Servidor (http://servidor.com:8080)" required>
 <input name=user placeholder="Usuario" autocapitalize=off required>
 <input name=pass placeholder="Contraseña" autocapitalize=off required>

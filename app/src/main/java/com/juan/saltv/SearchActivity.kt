@@ -84,8 +84,9 @@ class SearchActivity : AppCompatActivity() {
         statusView.text = "Buscando…"
         job = lifecycleScope.launch {
             delay(350)
-            val src = Store(this@SearchActivity).source ?: return@launch
-            val found = try { Repo.search(src, query) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            val srcs = Store(this@SearchActivity).sources
+            if (srcs.isEmpty()) return@launch
+            val found = try { Repo.search(srcs, query) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
                 statusView.text = "No se pudo buscar: ${e.message ?: "error de conexión"}"
                 return@launch
             }

@@ -63,10 +63,11 @@ class DetailActivity : AppCompatActivity() {
         buttons.post { buttons.getChildAt(0)?.requestFocus() }
 
         lifecycleScope.launch {
-            val src = store.source ?: return@launch
+            val srcs = store.sources
+            if (srcs.isEmpty()) return@launch
             val d: Details = if (item.kind == Kind.SERIES) {
                 try {
-                    val (det, eps) = Repo.seriesInfo(src, item.id)
+                    val (det, eps) = Repo.seriesInfo(srcs, item)
                     episodes = eps
                     showSeasons()
                     buildButtons()
@@ -75,7 +76,7 @@ class DetailActivity : AppCompatActivity() {
                     findViewById<TextView>(R.id.dMeta).text = "No se pudieron cargar los episodios"
                     Details()
                 }
-            } else Repo.details(src, item)
+            } else Repo.details(srcs, item)
             showDetails(d)
         }
     }

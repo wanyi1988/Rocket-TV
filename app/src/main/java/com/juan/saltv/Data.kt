@@ -34,6 +34,8 @@ data class Item(
     /** Cabeceras propias del canal (de #EXTVLCOPT o de "url|User-Agent=..."). */
     val ua: String = "",
     val referer: String = "",
+    /** Índice de la lista de la que viene (cuando hay varias). */
+    val src: Int = 0,
 )
 
 /** Datos de la ficha (vienen de la cuenta Xtream; las listas m3u no los traen). */
@@ -55,7 +57,14 @@ data class Source(
     val server: String = "",
     val user: String = "",
     val pass: String = "",
-)
+    /** Nombre que le pones a la lista (TDT, Cine…). */
+    val name: String = "",
+) {
+    fun label(i: Int) = name.ifBlank { if (type == "xtream") "Xtream ${i + 1}" else "Lista ${i + 1}" }
+
+    /** Misma lista aunque cambie el nombre. */
+    fun sameAs(o: Source) = type == o.type && url == o.url && server == o.server && user == o.user
+}
 
 /** Lista que se está reproduciendo (para cambiar de canal o pasar al siguiente episodio). */
 object Session {
@@ -84,21 +93,36 @@ class Store(ctx: Context) {
 
         fun sourceToJson(v: Source): JSONObject = JSONObject()
             .put("type", v.type).put("url", v.url).put("server", v.server)
-            .put("user", v.user).put("pass", v.pass)
+            .put("user", v.user).put("pass", v.pass).put("name", v.name)
 
         fun sourceFromJson(o: JSONObject): Source = Source(o.optString("type"), o.optString("url"),
-            o.optString("server"), o.optString("user"), o.optString("pass"))
+            o.optString("server"), o.optString("user"), o.optString("pass"), o.optString("name"))
+
+        fun sourcesToJson(l: List<Source>): JSONObject =
+            JSONObject().put("lists", JSONArray().apply { l.forEach { put(sourceToJson(it)) } })
+
+        /** Admite el formato nuevo ({"lists":[...]}) y el antiguo (una sola lista). */
+        fun sourcesFromJson(o: JSONObject?): List<Source> {
+            if (o == null) return emptyList()
+            val arr = o.optJSONArray("lists")
+            if (arr != null) return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::sourceFromJson) }
+                .filter { it.type.isNotBlank() }
+            val single = sourceFromJson(o)
+            return if (single.type.isBlank()) emptyList() else listOf(single)
+        }
     }
 
-    var source: Source?
+    /** Todas tus listas, en orden. */
+    var sources: List<Source>
         get() {
-            val s = p.getString("source", null) ?: return null
-            return try { sourceFromJson(JSONObject(s)) } catch (e: Exception) { null }
+            p.getString("sources", null)?.let { raw ->
+                return try { sourcesFromJson(JSONObject(raw)) } catch (e: Exception) { emptyList() }
+            }
+            val old = p.getString("source", null) ?: return emptyList()
+            return try { listOf(sourceFromJson(JSONObject(old))) } catch (e: Exception) { emptyList() }
         }
         set(v) {
-            val e = p.edit()
-            if (v == null) e.remove("source") else e.putString("source", sourceToJson(v).toString())
-            e.apply()
+            p.edit().putString("sources", sourcesToJson(v).toString()).remove("source").apply()
         }
 
     var profileId: String
@@ -226,8 +250,7 @@ object Repo {
         .followRedirects(true).followSslRedirects(true)
         .build()
 
-    @Volatile private var m3uKey = ""
-    @Volatile private var m3uItems: List<Item>? = null
+    private val m3uCache = HashMap<String, List<Item>>()
 
     private val cache = HashMap<String, String>()
     private val allCache = HashMap<Kind, List<Item>>()
@@ -242,7 +265,7 @@ object Repo {
     }
 
     fun clear() {
-        m3uKey = ""; m3uItems = null
+        synchronized(m3uCache) { m3uCache.clear() }
         synchronized(cache) { cache.clear() }
         synchronized(allCache) { allCache.clear() }
         dir?.listFiles()?.forEach { it.delete() }
@@ -313,13 +336,13 @@ object Repo {
     }
 
     private suspend fun m3u(src: Source): List<Item> {
-        m3uItems?.let { if (m3uKey == src.url) return it }
+        synchronized(m3uCache) { m3uCache[src.url] }?.let { return it }
         val saved = readDisk(src.url)
         val text = if (saved != null) {
             refresh(src.url, keep = false) { fresh ->
                 val list = M3u.parse(fresh)
-                if (list.isNotEmpty() && m3uKey == src.url) {
-                    m3uItems = list
+                if (list.isNotEmpty()) {
+                    synchronized(m3uCache) { m3uCache[src.url] = list }
                     synchronized(allCache) { allCache.clear() }
                 }
             }
@@ -330,35 +353,66 @@ object Repo {
             t
         }
         val list = withContext(Dispatchers.Default) { M3u.parse(text) }
-        m3uKey = src.url; m3uItems = list
+        synchronized(m3uCache) { m3uCache[src.url] = list }
         return list
     }
 
     private fun sectionKind(k: Kind) = if (k == Kind.SERIES) Kind.EPISODE else k
 
-    suspend fun categories(src: Source, section: Kind): List<Item> =
+    private suspend fun catsOf(src: Source, section: Kind): List<Item> =
         if (src.type == "xtream") Xtream(src).categories(section)
         else m3u(src).filter { it.kind == sectionKind(section) }.map { it.group }.distinct()
             .map { Item(it, kind = Kind.FOLDER, id = it, extra = section.name) }
 
-    suspend fun items(src: Source, section: Kind, category: String): List<Item> =
-        if (src.type == "xtream") Xtream(src).items(section, category)
-        else m3u(src).filter { it.kind == sectionKind(section) && it.group == category }
+    /** Categorías de todas las listas. Con varias listas, el nombre lleva delante el de la lista. */
+    suspend fun categories(sources: List<Source>, section: Kind): List<Item> {
+        val multi = sources.size > 1
+        val out = ArrayList<Item>()
+        sources.forEachIndexed { i, src ->
+            val cats = try { catsOf(src, section) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                if (multi) emptyList() else throw e
+            }
+            cats.forEach { c ->
+                out.add(c.copy(name = if (multi) "${src.label(i)} · ${c.name}" else c.name, id = "$i|${c.id}", src = i))
+            }
+        }
+        return out
+    }
 
-    suspend fun seriesInfo(src: Source, seriesId: String): Pair<Details, List<Item>> = Xtream(src).seriesInfo(seriesId)
+    suspend fun items(sources: List<Source>, section: Kind, categoryId: String): List<Item> {
+        val i = categoryId.substringBefore('|').toIntOrNull() ?: 0
+        val cat = categoryId.substringAfter('|')
+        val src = sources.getOrNull(i) ?: return emptyList()
+        val l = if (src.type == "xtream") Xtream(src).items(section, cat)
+        else m3u(src).filter { it.kind == sectionKind(section) && it.group == cat }
+        return l.map { it.copy(src = i) }
+    }
 
-    suspend fun details(src: Source, item: Item): Details {
+    suspend fun seriesInfo(sources: List<Source>, series: Item): Pair<Details, List<Item>> {
+        val src = sources.getOrNull(series.src) ?: throw IOException("lista no encontrada")
+        val (d, eps) = Xtream(src).seriesInfo(series.id)
+        return d to eps.map { it.copy(src = series.src) }
+    }
+
+    suspend fun details(sources: List<Source>, item: Item): Details {
+        val src = sources.getOrNull(item.src) ?: return Details()
         if (src.type != "xtream" || item.id.isBlank()) return Details()
         return try {
             if (item.kind == Kind.SERIES) Xtream(src).seriesInfo(item.id).first else Xtream(src).movieDetails(item.id)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Details() }
     }
 
-    /** Todo el contenido de un tipo (para buscar y para "añadidos recientemente"). */
-    private suspend fun all(src: Source, section: Kind): List<Item> {
+    /** Todo el contenido de un tipo en todas las listas (para buscar, zapping y "añadidos recientemente"). */
+    private suspend fun all(sources: List<Source>, section: Kind): List<Item> {
         synchronized(allCache) { allCache[section] }?.let { return it }
-        val l = if (src.type == "xtream") Xtream(src).items(section, "")
-        else m3u(src).filter { it.kind == sectionKind(section) }
+        val l = ArrayList<Item>()
+        sources.forEachIndexed { i, src ->
+            try {
+                val part = if (src.type == "xtream") Xtream(src).items(section, "")
+                else m3u(src).filter { it.kind == sectionKind(section) }
+                part.mapTo(l) { it.copy(src = i) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
+        }
         synchronized(allCache) { allCache[section] = l }
         return l
     }
@@ -366,12 +420,12 @@ object Repo {
     private fun norm(x: String) = java.text.Normalizer.normalize(x.lowercase(), java.text.Normalizer.Form.NFD)
         .replace(Regex("\\p{Mn}+"), "")
 
-    suspend fun search(src: Source, query: String): List<Item> {
+    suspend fun search(sources: List<Source>, query: String): List<Item> {
         val words = norm(query).split(' ').filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
         val pool = ArrayList<Item>()
         for (k in listOf(Kind.MOVIE, Kind.SERIES, Kind.LIVE)) {
-            try { pool.addAll(all(src, k)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
+            try { pool.addAll(all(sources, k)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
         }
         return withContext(Dispatchers.Default) {
             pool.asSequence()
@@ -385,11 +439,11 @@ object Repo {
     }
 
     /** Todos los canales en directo, en el orden de la lista (para el zapping). */
-    suspend fun allLive(src: Source): List<Item> = all(src, Kind.LIVE)
+    suspend fun allLive(sources: List<Source>): List<Item> = all(sources, Kind.LIVE)
 
-    suspend fun recent(src: Source): List<Item> {
-        if (src.type != "xtream") return emptyList()
-        return all(src, Kind.MOVIE).filter { it.added > 0 }.sortedByDescending { it.added }.take(25)
+    suspend fun recent(sources: List<Source>): List<Item> {
+        if (sources.none { it.type == "xtream" }) return emptyList()
+        return all(sources, Kind.MOVIE).filter { it.added > 0 }.sortedByDescending { it.added }.take(25)
     }
 }
 

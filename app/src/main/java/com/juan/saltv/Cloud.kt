@@ -170,26 +170,25 @@ object Cloud {
         request("/rest/v1/profiles?id=eq.$id", "DELETE", null, token())
     }
 
-    // ---------- Lista (común a toda la cuenta) ----------
+    // ---------- Listas (comunes a toda la cuenta) ----------
 
-    fun getSource(): Source? {
+    fun getSources(): List<Source>? {
         val arr = JSONArray(request("/rest/v1/accounts?select=source", token = token()))
         if (arr.length() == 0) return null
-        val o = arr.getJSONObject(0).optJSONObject("source") ?: return null
-        val s = Store.sourceFromJson(o)
-        return if (s.type.isBlank()) null else s
+        val l = Store.sourcesFromJson(arr.getJSONObject(0).optJSONObject("source"))
+        return l.ifEmpty { null }
     }
 
-    fun putSource(s: Source) {
+    fun putSources(l: List<Source>) {
         request("/rest/v1/accounts?on_conflict=user_id", "POST",
-            JSONObject().put("user_id", userId).put("source", Store.sourceToJson(s)).toString(),
+            JSONObject().put("user_id", userId).put("source", Store.sourcesToJson(l)).toString(),
             token(), "resolution=merge-duplicates")
     }
 
-    /** Sube la lista en segundo plano (al guardarla desde el móvil). */
-    fun pushSourceLater(s: Source) {
+    /** Sube las listas en segundo plano (al añadir o quitar una). */
+    fun pushSourcesLater(l: List<Source>) {
         if (!loggedIn) return
-        scope.launch { try { putSource(s) } catch (e: Exception) { } }
+        scope.launch { try { putSources(l) } catch (e: Exception) { } }
     }
 
     // ---------- Sincronizar Mi lista y Seguir viendo ----------
@@ -234,30 +233,30 @@ object Cloud {
         lastPull = now
         try {
             pullProfile(store)
-            val remote = getSource()
-            val local = store.source
+            val remote = getSources()
+            val local = store.sources
             if (remote != null && remote != local) {
-                store.source = remote
+                store.sources = remote
                 Repo.clear()
-            } else if (remote == null && local != null) {
-                putSource(local)
+            } else if (remote == null && local.isNotEmpty()) {
+                putSources(local)
             }
         } catch (e: Exception) { }
     }
 
     /**
-     * Tras iniciar sesión en un aparato: recupera la lista de la cuenta (o sube la de este aparato).
-     * Devuelve la lista que queda guardada.
+     * Tras iniciar sesión en un aparato: recupera las listas de la cuenta (o sube las de este aparato).
+     * Devuelve las listas que quedan guardadas.
      */
-    fun afterLogin(store: Store): Source? {
-        val remote = try { getSource() } catch (e: Exception) { null }
-        val local = store.source
+    fun afterLogin(store: Store): List<Source> {
+        val remote = try { getSources() } catch (e: Exception) { null }
+        val local = store.sources
         if (remote != null) {
-            if (remote != local) { store.source = remote; Repo.clear() }
-        } else if (local != null) {
-            try { putSource(local) } catch (e: Exception) { }
+            if (remote != local) { store.sources = remote; Repo.clear() }
+        } else if (local.isNotEmpty()) {
+            try { putSources(local) } catch (e: Exception) { }
         }
         lastPull = System.currentTimeMillis()
-        return store.source
+        return store.sources
     }
 }

@@ -302,9 +302,21 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---------- Mando ----------
 
+    /** Teclas cuya pulsación ya hemos usado: su "soltar" no debe llegar al reproductor (sacaría la barra). */
+    private val consumed = HashSet<Int>()
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!::view.isInitialized) return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN) {
+        if (event.action == KeyEvent.ACTION_UP && consumed.remove(event.keyCode)) return true
+        if (event.action == KeyEvent.ACTION_DOWN && handleKey(event)) {
+            consumed.add(event.keyCode)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleKey(event: KeyEvent): Boolean {
+        run {
             // Aviso del temporizador: cualquier tecla lo cancela.
             if (sleepWarn.visibility == View.VISIBLE) {
                 cancelSleep()
@@ -346,7 +358,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         }
-        return super.dispatchKeyEvent(event)
+        return false
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()

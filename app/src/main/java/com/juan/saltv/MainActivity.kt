@@ -67,12 +67,12 @@ class MainActivity : AppCompatActivity() {
     private var pendingFocus = false
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
-    private fun src() = store.source ?: Source("m3u")
+    private fun srcs() = store.sources
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
-        if (store.source == null) {
+        if (store.sources.isEmpty()) {
             startActivity(Intent(this, SetupActivity::class.java))
             finish()
             return
@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
             Cloud.loggedIn -> "Perfiles"
             else -> "Cuenta"
         }
-        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", profileLabel, "Cambiar lista", "Actualizar app").forEachIndexed { i, label ->
+        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", profileLabel, "Mis listas", "Actualizar app").forEachIndexed { i, label ->
             val tv = layoutInflater.inflate(R.layout.item_menu, menu, false) as TextView
             tv.text = label
             tv.setOnClickListener { onMenu(i) }
@@ -204,7 +204,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun homePage() = Page("Inicio", 1, dynamic = true) {
         Cloud.pullIfStale(store)
-        val src = src()
+        val src = srcs()
         val rows = ArrayList<Row>()
         val cont = store.continueList()
         if (cont.isNotEmpty()) {
@@ -216,7 +216,8 @@ class MainActivity : AppCompatActivity() {
         if (recent.isNotEmpty()) rows.add(Row("Añadidos recientemente", wide = false) { recent }.also { it.data = recent })
         for ((kind, label) in listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "TV en directo")) {
             val cats = try { Repo.categories(src, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
-            cats.take(4).forEach { c ->
+            val perList = if (src.size > 1) 3 else 4
+            cats.groupBy { it.src }.values.flatMap { it.take(perList) }.forEach { c ->
                 rows.add(Row("$label · ${c.name}", wide = kind == Kind.LIVE) { Repo.items(src, kind, c.id) })
             }
         }
@@ -224,7 +225,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sectionPage(name: String, menuIndex: Int, kind: Kind) = Page(name, menuIndex) {
-        val src = src()
+        val src = srcs()
         Repo.categories(src, kind).map { c ->
             Row(c.name, wide = kind == Kind.LIVE) { Repo.items(src, kind, c.id) }
         }
@@ -332,7 +333,7 @@ class MainActivity : AppCompatActivity() {
             row.isContinue -> Nav.play(this, siblings, item, autoNext = false)
             // En directo, ↑/↓ y la lista de canales recorren TODOS los canales, no solo la categoría.
             item.kind == Kind.LIVE -> lifecycleScope.launch {
-                val all = try { Repo.allLive(src()) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                val all = try { Repo.allLive(srcs()) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
                 Nav.play(this@MainActivity, if (all.contains(item)) all else siblings, item, autoNext = false)
             }
             else -> Nav.open(this, item, siblings)
