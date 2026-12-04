@@ -61,6 +61,7 @@ class SetupActivity : AppCompatActivity() {
                 onRemove = { i -> remove(i) },
                 onRename = { i, name -> rename(i, name) },
                 onUpload = { name, text -> upload(name, text) },
+                uploadInCloud = { lastUploadCloud },
                 onAccount = { action, email, pass, name -> account(action, email, pass, name) },
             ).also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false) }
         } catch (e: Exception) {
@@ -120,14 +121,26 @@ class SetupActivity : AppCompatActivity() {
         return list.size
     }
 
-    /** Lista subida como archivo desde el móvil: se guarda en el Fire Stick y una copia en la nube. */
+    /**
+     * Lista subida como archivo desde el móvil: se guarda en el Fire Stick y una copia en la nube.
+     * Se ejecuta en el hilo del servidor web, así que puede esperar a la nube.
+     */
     private fun upload(name: String, text: String): Int {
         val id = java.util.UUID.randomUUID().toString()
         Repo.saveUpload(id, text)
         val label = name.ifBlank { "Archivo ${store.sources.size + 1}" }.take(30)
-        Cloud.uploadLater(id, label, text)
-        return add(Source("m3u", url = "local:$id", name = label))
+        if (Cloud.loggedIn) {
+            lastUploadCloud = try { Cloud.putUpload(id, label, text); true } catch (e: Exception) { false }
+        }
+        val count = add(Source("m3u", url = "local:$id", name = label))
+        if (Cloud.loggedIn) {
+            try { Cloud.putSources(store.sources); store.sourcesDirty = false } catch (e: Exception) { }
+        }
+        return count
     }
+
+    /** Si la última subida llegó a la nube (para avisar en el móvil). */
+    @Volatile var lastUploadCloud = true
 
     private fun rename(i: Int, name: String) {
         val l = store.sources
@@ -210,6 +223,7 @@ class PhoneServer(
     private val onRemove: (Int) -> Unit,
     private val onRename: (Int, String) -> Unit,
     private val onUpload: (String, String) -> Int,
+    private val uploadInCloud: () -> Boolean,
     private val onAccount: (action: String, email: String, pass: String, name: String) -> String,
 ) : NanoHTTPD(port) {
 
@@ -266,12 +280,14 @@ class PhoneServer(
                 val path = files["file"] ?: return page(form(err("Elige un archivo .m3u.")))
                 val f = java.io.File(path)
                 if (f.length() > 8L * 1024 * 1024) return page(form(err("El archivo es demasiado grande (máximo 8 MB).")))
-                val text = try { f.readText(Charsets.UTF_8) } catch (e: Exception) { "" }
-                if (!text.contains("#EXTINF")) return page(form(err("Ese archivo no parece una lista m3u.")))
+                val text = try { leerTexto(f.readBytes()) } catch (e: Exception) { "" }
+                if (!text.contains("#EXTINF", ignoreCase = true)) return page(form(err("Ese archivo no parece una lista m3u (no tiene líneas #EXTINF).")))
                 val fileName = p["file"]?.firstOrNull().orEmpty().substringBeforeLast('.')
                 val count = onUpload(v("name").ifBlank { fileName }, text)
                 val channels = Regex("#EXTINF").findAll(text).count()
-                return page(form(ok("Archivo subido a la tele: $channels canales. Tienes $count ${if (count == 1) "lista" else "listas"}.")))
+                val nube = if (!Cloud.loggedIn) "" else if (uploadInCloud()) " Copia guardada en tu cuenta." else
+                    " Ojo: no se pudo guardar la copia en la nube (está solo en este Fire Stick)."
+                return page(form(ok("Archivo subido a la tele: $channels canales. Tienes $count ${if (count == 1) "lista" else "listas"}.$nube")))
             }
             "rename" -> {
                 val i = v("idx").toIntOrNull() ?: -1
@@ -297,6 +313,14 @@ class PhoneServer(
         val count = onAdd(src)
         return page(form(ok("Lista guardada en la tele. Tienes $count ${if (count == 1) "lista" else "listas"}. " +
             "Puedes añadir otra o cerrar esta página.")))
+    }
+
+    /** Texto del archivo, aunque venga en UTF-16 o con marca BOM. */
+    private fun leerTexto(b: ByteArray): String = when {
+        b.size >= 2 && b[0] == 0xFF.toByte() && b[1] == 0xFE.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16LE)
+        b.size >= 2 && b[0] == 0xFE.toByte() && b[1] == 0xFF.toByte() -> String(b, 2, b.size - 2, Charsets.UTF_16BE)
+        b.size >= 3 && b[0] == 0xEF.toByte() && b[1] == 0xBB.toByte() && b[2] == 0xBF.toByte() -> String(b, 3, b.size - 3, Charsets.UTF_8)
+        else -> String(b, Charsets.UTF_8)
     }
 
     private fun err(t: String) = "<p class=err>$t</p>"

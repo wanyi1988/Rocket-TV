@@ -188,7 +188,14 @@ object Cloud {
     /** Sube las listas en segundo plano (al añadir o quitar una). */
     fun pushSourcesLater(l: List<Source>) {
         if (!loggedIn) return
-        scope.launch { try { putSources(l) } catch (e: Exception) { } }
+        val store = Store(appCtx)
+        store.sourcesDirty = true
+        scope.launch {
+            try {
+                putSources(l)
+                if (store.sources == l) store.sourcesDirty = false
+            } catch (e: Exception) { }
+        }
     }
 
     // ---------- Archivos .m3u subidos ----------
@@ -257,8 +264,14 @@ object Cloud {
         lastPull = now
         try {
             pullProfile(store)
-            val remote = getSources()
             val local = store.sources
+            // Cambios hechos en este aparato que aún no llegaron a la nube: se suben, no se pisan.
+            if (store.sourcesDirty) {
+                putSources(local)
+                store.sourcesDirty = false
+                return@withContext
+            }
+            val remote = getSources()
             if (remote != null && remote != local) {
                 store.sources = remote
                 Repo.clear()

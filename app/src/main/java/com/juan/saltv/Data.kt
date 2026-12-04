@@ -138,6 +138,11 @@ class Store(ctx: Context) {
             p.edit().putString("sources", sourcesToJson(v).toString()).remove("source").apply()
         }
 
+    /** Hay cambios en las listas que aún no se han subido a la nube (no hay que pisarlos). */
+    var sourcesDirty: Boolean
+        get() = p.getBoolean("sources_dirty", false)
+        set(v) = p.edit().putBoolean("sources_dirty", v).apply()
+
     var profileId: String
         get() = p.getString("profile_id", LOCAL) ?: LOCAL
         set(v) = p.edit().putString("profile_id", v).apply()
@@ -573,7 +578,19 @@ object M3u {
     private fun attr(line: String, key: String): String =
         Regex("$key=\"([^\"]*)\"").find(line)?.groupValues?.get(1) ?: ""
 
-    fun parse(text: String): List<Item> {
+    /** Arregla listas pegadas en una sola línea ("#EXTINF:-1,Nombre http://…  #EXTINF:…"). */
+    private fun normalize(text: String): String {
+        val entries = Regex("#EXTINF").findAll(text).count()
+        val lines = text.count { it == '\n' }
+        if (entries < 2 || lines >= entries) return text
+        return text
+            .replace(Regex("\\s*(#EXTINF)"), "\n$1")
+            .replace(Regex("\\s*(#EXTVLCOPT)"), "\n$1")
+            .replace(Regex("(#EXTINF[^\\n]*?,[^\\n]*?)\\s+((?:https?|rtmp|rtsp|udp)://\\S+)"), "$1\n$2")
+    }
+
+    fun parse(raw: String): List<Item> {
+        val text = normalize(raw)
         val out = ArrayList<Item>()
         var name = ""; var logo = ""; var group = "Otros"; var pending = false
         var ua = ""; var ref = ""
