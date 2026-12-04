@@ -376,7 +376,7 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---------- Lista de canales y categorías ----------
 
-    private class Group(val name: String, val items: List<Item>)
+    class Group(val name: String, val items: List<Item>)
 
     /** Vuelve al último canal que viste (aunque sea de otra categoría). */
     private fun goBackToLast() {
