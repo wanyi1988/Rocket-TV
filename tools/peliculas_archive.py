@@ -18,12 +18,18 @@ UA = "RocketTV/1.0 (lista personal; github.com/wanyi1988/Rocket-TV)"
 POR_GENERO = 60
 MAX_BYTES = 4_000_000_000
 
-BASE = "mediatype:(movies) AND -collection:(stream_only)"
+BASE = ("mediatype:(movies) AND -collection:(stream_only) AND "
+        "-subject:(sex OR sexo OR erotic OR erotica OR adult OR nudity OR sexploitation OR exploitation OR porn)")
+# Fuera: contenido para adultos y títulos desagradables.
+EXCLUIR = re.compile(r"(?i)\b(sex\w*|sexo|erot\w*|porn\w*|nud\w*|naked|xxx|emmanuelle|molest\w*|colegialas|"
+                     r"strip\w*|playboy|adult\w*|desnud\w*|lust|seduc\w*|vice)\b")
+# Hasta 1977: lo publicado en EE. UU. sin renovar los derechos suele ser de dominio público.
+ANIO_MAX = 1977
 # (categoría, búsqueda). Se reparten en este orden: cada película va a la primera categoría
 # que la encuentra; "Más vistas" se queda con las que no estén en ninguna otra.
 GENEROS = [
     ("En español", f"collection:(feature_films) AND language:(spa OR Spanish OR español) AND {BASE}"),
-    ("Cine negro", f"collection:(film_noir) AND {BASE}"),
+    ("Cine negro", f"collection:(feature_films) AND subject:(\"film noir\" OR noir) AND {BASE}"),
     ("Ciencia ficción y terror", f"collection:(SciFi_Horror) AND {BASE}"),
     ("Western", f"collection:(feature_films) AND subject:(western OR westerns) AND {BASE}"),
     ("Comedia", f"collection:(feature_films) AND subject:(comedy) AND {BASE}"),
@@ -43,7 +49,7 @@ def get(url):
 
 def buscar(q, n):
     params = urllib.parse.urlencode([
-        ("q", q), ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "year"),
+        ("q", q), ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "year"), ("fl[]", "subject"),
         ("sort[]", "downloads desc"), ("rows", str(n)), ("page", "1"), ("output", "json"),
     ])
     try:
@@ -89,17 +95,40 @@ def limpiar_titulo(t):
     return t[:90]
 
 
+def aceptable(d):
+    titulo = limpiar_titulo(d.get("title", ""))
+    sujeto = d.get("subject", "")
+    sujeto = " ".join(sujeto) if isinstance(sujeto, list) else str(sujeto)
+    if EXCLUIR.search(titulo) or EXCLUIR.search(sujeto):
+        return False
+    anio = str(d.get("year", "") or "")[:4]
+    if anio.isdigit() and int(anio) > ANIO_MAX:
+        return False
+    return True
+
+
+def clave_titulo(d):
+    t = limpiar_titulo(d.get("title", "")).lower()
+    t = re.sub(r"\(.*?\)|\[.*?\]", "", t)
+    return re.sub(r"[^a-z0-9áéíóúñü]+", "", t)
+
+
 def main():
     salida = sys.argv[1] if len(sys.argv) > 1 else "salida"
     os.makedirs(salida, exist_ok=True)
     asignadas = {}   # identifier -> (género, doc)
+    vistos = set()   # títulos ya usados (para no repetir la misma película)
     for genero, q in GENEROS:
-        docs = buscar(q, POR_GENERO * 3)
+        docs = buscar(q, POR_GENERO * 4)
         n = 0
         for d in docs:
             ident = d.get("identifier")
-            if not ident or ident in asignadas:
+            if not ident or ident in asignadas or not aceptable(d):
                 continue
+            k = clave_titulo(d)
+            if k and k in vistos:
+                continue
+            vistos.add(k)
             asignadas[ident] = (genero, d)
             n += 1
             if n >= POR_GENERO * 2:  # margen para las que no tengan vídeo válido
