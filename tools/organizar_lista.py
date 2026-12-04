@@ -62,14 +62,15 @@ PAISES = [
     {
         "pais": "Portugal",
         "archivo": "portugal.m3u",
-        "fuentes": ["https://iptv-org.github.io/iptv/countries/pt.m3u"],
+        # Primero los enlaces oficiales de las cadenas (RTP, SIC, TVI…), luego iptv-org.
+        "fuentes": ["tools/fuentes/portugal_oficial.m3u", "https://iptv-org.github.io/iptv/countries/pt.m3u"],
         "locales": "Regionales y locales",
         "nacionales": [
             "rtp 1", "rtp1", "rtp 2", "rtp2", "sic", "tvi", "rtp 3", "rtp3", "sic noticias",
             "cnn portugal", "tvi 24", "tvi24", "cmtv", "rtp africa", "rtp internacional",
             "rtp memoria", "sic internacional", "tvi internacional", "porto canal", "canal 11",
             "a bola tv", "sport tv", "benfica tv", "sporting tv", "fc porto tv", "kuriakos tv",
-            "canal q", "euronews portugues",
+            "canal q", "euronews portugues", "euronews pt", "rtp i", "tvi reality",
         ],
         "regional": [
             "acores", "madeira", "porto", "lisboa", "braga", "coimbra", "algarve", "minho",
@@ -124,6 +125,13 @@ CATEGORIAS = {
     "legislative": "Institucionales",
 }
 TEMATICAS = {"Noticias", "Deportes", "Infantil", "Música", "Cine y series"}
+
+# Canales de noticias conocidos (por si la lista no lo indica).
+NOTICIAS_NOMBRES = {
+    "24h", "24 horas", "canal 24 horas", "rtp 3", "rtp3", "sic noticias", "cnn portugal", "cmtv",
+    "tvi 24", "tvi24", "euronews pt", "euronews portugues", "globonews", "globo news", "cnn brasil",
+    "record news", "bandnews", "band news", "sbt news", "jovem pan news",
+}
 
 # Nombres típicos de teles locales (para las que la lista no trae categoría).
 LOCAL = re.compile(r"\b(tv|tele\w*|television|televisio|televisao|canal|rtv|ptv|punt|radio|rede)\b")
@@ -196,6 +204,9 @@ def resolucion(nombre):
 
 
 def leer(url):
+    if not url.startswith("http"):  # archivo del propio repositorio
+        with open(url, encoding="utf-8") as f:
+            return f.read()
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read().decode("utf-8", "replace")
@@ -268,6 +279,8 @@ def categoria(c, estado, cfg, nac_pos):
     tematica = next((CATEGORIAS[g] for g in grupos if g in CATEGORIAS), None)
     if "geo-blocked" in c["nombre"].lower() or estado == "geo":
         return f"Solo desde {cfg['pais']}"
+    if base in NOTICIAS_NOMBRES:
+        return "Noticias"
     if base in nac_pos or base.startswith("tve internacional"):
         return tematica if tematica in TEMATICAS else "Generalistas"
     if base.startswith("pluto tv") or "x pluto" in base:
@@ -287,15 +300,17 @@ def organizar(cfg):
     canales = []
     for url in cfg["fuentes"]:
         canales += parsear(leer(url))
+    con_drm = [c for c in canales if "drm-blocked" in c["nombre"].lower()]
     excluidos = sum(1 for c in canales if pirata(c))
-    canales = [c for c in canales if not pirata(c)]
+    canales = [c for c in canales if not pirata(c) and "drm-blocked" not in c["nombre"].lower()]
     with cf.ThreadPoolExecutor(max_workers=48) as ex:
         estados = list(ex.map(comprobar, canales))
 
     nac_pos = {n: i for i, n in enumerate(cfg.get("nacionales", []))}
     orden = orden_categorias(cfg)
     por_pais = cfg.get("agrupar") == "pais"
-    resumen = {"total": len(canales) + excluidos, "excluidos_de_pago": excluidos, "muertos": 0,
+    resumen = {"total": len(canales) + excluidos + len(con_drm), "excluidos_de_pago": excluidos,
+               "con_drm": len(con_drm), "muertos": 0,
                "repetidos": 0, "por_categoria": {}}
     elegidos = {}
     for c, est in zip(canales, estados):
