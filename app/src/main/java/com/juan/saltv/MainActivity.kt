@@ -96,7 +96,7 @@ class MainActivity : AppCompatActivity() {
             Cloud.loggedIn -> "Perfiles"
             else -> "Cuenta"
         }
-        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", profileLabel, "Mis listas", "Actualizar app").forEachIndexed { i, label ->
+        listOf("Buscar", "Inicio", "TV en directo", "Películas", "Series", "Mi lista", profileLabel, "Mis listas", "Organizar", "Actualizar app").forEachIndexed { i, label ->
             val tv = layoutInflater.inflate(R.layout.item_menu, menu, false) as TextView
             tv.text = label
             tv.setOnClickListener { onMenu(i) }
@@ -133,6 +133,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         val p = stack.lastOrNull() ?: return
+        if (Session.orgChanged) {
+            Session.orgChanged = false
+            stack.forEach { it.rows = null }
+            show(p)
+            return
+        }
         if (p.dynamic && p.rows != null) {
             p.rows = null
             show(p)
@@ -199,7 +205,8 @@ class MainActivity : AppCompatActivity() {
             5 -> open(myListPage(), true)
             6 -> startActivity(Intent(this, ProfilesActivity::class.java))
             7 -> startActivity(Intent(this, SetupActivity::class.java))
-            8 -> checkUpdate(manual = true)
+            8 -> chooseOrganize()
+            9 -> checkUpdate(manual = true)
         }
     }
 
@@ -218,8 +225,11 @@ class MainActivity : AppCompatActivity() {
         for ((kind, label) in listOf(Kind.MOVIE to "Películas", Kind.SERIES to "Series", Kind.LIVE to "TV en directo")) {
             val cats = try { Repo.categories(src, kind) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
             val perList = if (src.size > 1) 3 else 4
-            cats.groupBy { it.src }.values.flatMap { it.take(perList) }.forEach { c ->
-                rows.add(Row("$label · ${c.name}", wide = kind == Kind.LIVE) { store.visible(Repo.items(src, kind, c.id)) })
+            val org = Organizer(store, kind)
+            val byName = cats.associateBy { it.name }
+            val ordered = org.visibleCategories(cats.map { it.name }).mapNotNull { byName[it] }
+            ordered.groupBy { it.src }.values.flatMap { it.take(perList) }.forEach { c ->
+                rows.add(Row("$label · ${org.label(c.name)}", wide = kind == Kind.LIVE) { org.apply(c.name, Repo.items(src, kind, c.id)) })
             }
         }
         rows
@@ -227,8 +237,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun sectionPage(name: String, menuIndex: Int, kind: Kind) = Page(name, menuIndex) {
         val src = srcs()
-        Repo.categories(src, kind).map { c ->
-            Row(c.name, wide = kind == Kind.LIVE) { store.visible(Repo.items(src, kind, c.id)) }
+        val org = Organizer(store, kind)
+        val cats = Repo.categories(src, kind)
+        val byName = cats.associateBy { it.name }
+        org.visibleCategories(cats.map { it.name } + org.customCategories()).map { n ->
+            val c = byName[n]
+            Row(org.label(n), wide = kind == Kind.LIVE) {
+                org.apply(n, if (c != null) Repo.items(src, kind, c.id) else emptyList())
+            }
         }
     }
 
@@ -289,6 +305,13 @@ class MainActivity : AppCompatActivity() {
     /** En cuanto usas el mando, la app deja de intentar devolverte a la carátula anterior. */
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) pendingFocus = false
+        if (event.action == android.view.KeyEvent.ACTION_UP && event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+            when (stack.lastOrNull()?.menu) {
+                2 -> { openOrganize(Kind.LIVE); return true }
+                3 -> { openOrganize(Kind.MOVIE); return true }
+                4 -> { openOrganize(Kind.SERIES); return true }
+            }
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -349,17 +372,42 @@ class MainActivity : AppCompatActivity() {
             row.isContinue -> Nav.play(this, siblings, item, autoNext = false)
             // En directo, ↑/↓ y la lista de canales recorren TODOS los canales, no solo la categoría.
             item.kind == Kind.LIVE -> lifecycleScope.launch {
-                val all = try { store.visible(Repo.allLive(srcs())) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                val all = try { Organizer(store, Kind.LIVE).arrange(Repo.allLive(srcs())) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
                 Nav.play(this@MainActivity, if (all.contains(item)) all else siblings, item, autoNext = false)
             }
             else -> Nav.open(this, item, siblings)
         }
     }
 
+    /** Mover un canal a otra categoría (o a una nueva). */
+    private fun chooseMove(item: Item) {
+        val section = Organizer.sectionOf(item.kind)
+        lifecycleScope.launch {
+            val org = Organizer(store, section)
+            val cats = try { Repo.categories(srcs(), section).map { it.name } } catch (e: Exception) { emptyList() }
+            val names = org.visibleCategories(cats + org.customCategories())
+            Organizer.chooseCategory(this@MainActivity, item, org, names) { refreshAfterChange(full = true) }
+        }
+    }
+
+    /** Elegir qué sección organizar. */
+    private fun chooseOrganize() {
+        val sections = listOf(Kind.LIVE to "TV en directo", Kind.MOVIE to "Películas", Kind.SERIES to "Series")
+        AlertDialog.Builder(this)
+            .setTitle("Organizar categorías de…")
+            .setItems(sections.map { it.second }.toTypedArray()) { _, w -> openOrganize(sections[w].first) }
+            .show()
+    }
+
+    private fun openOrganize(section: Kind) {
+        startActivity(Intent(this, OrganizeActivity::class.java).putExtra("section", section.name))
+    }
+
     /** Tras cambiar Mi lista u ocultar algo: refresca la página manteniendo dónde estabas. */
-    private fun refreshAfterChange() {
+    private fun refreshAfterChange(full: Boolean = false) {
         val p = stack.lastOrNull() ?: return
-        if (p.dynamic) {
+        Session.orgChanged = false
+        if (p.dynamic || full) {
             p.rows = null
             show(p)
             return
@@ -499,7 +547,9 @@ class MainActivity : AppCompatActivity() {
                 val r = row
                 if (r != null && p != RecyclerView.NO_POSITION && p < items.size) {
                     remember(r, p)
-                    ItemMenu.show(this@MainActivity, items[p], r.isContinue) { refreshAfterChange() }
+                    val item = items[p]
+                    ItemMenu.show(this@MainActivity, item, r.isContinue,
+                        moveTo = if (r.isContinue || r.isHidden) null else ({ chooseMove(item) })) { refreshAfterChange() }
                 }
                 true
             }

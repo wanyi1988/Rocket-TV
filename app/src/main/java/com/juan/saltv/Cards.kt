@@ -45,7 +45,8 @@ object Nav {
 
 /** Recuadro al mantener pulsado OK: Mi lista, ocultar, quitar de "Seguir viendo". */
 object ItemMenu {
-    fun show(act: Activity, item: Item, inContinue: Boolean = false, onChanged: () -> Unit = {}) {
+    fun show(act: Activity, item: Item, inContinue: Boolean = false, moveTo: (() -> Unit)? = null,
+             onChanged: () -> Unit = {}) {
         if (item.kind == Kind.FOLDER) return
         val store = Store(act)
         fun toast(t: String) = Toast.makeText(act, t, Toast.LENGTH_SHORT).show()
@@ -59,6 +60,7 @@ object ItemMenu {
             opts.add((if (fav) "Quitar de Mi lista" else "Añadir a Mi lista") to {
                 store.toggleFav(item); toast(if (fav) "Quitado de Mi lista" else "Añadido a Mi lista"); onChanged()
             })
+            if (moveTo != null) opts.add("Mover a otra categoría…" to { moveTo() })
             if (inContinue) opts.add("Quitar de «Seguir viendo»" to {
                 store.removeProgress(item.url); toast("Quitado de «Seguir viendo»"); onChanged()
             })

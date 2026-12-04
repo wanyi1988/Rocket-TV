@@ -87,6 +87,8 @@ object Session {
     var related: List<Item> = emptyList()
     /** Ya se eligió perfil desde que se abrió la app. */
     var profileChosen: Boolean = false
+    /** Ha cambiado la organización de categorías: hay que recargar las pantallas. */
+    var orgChanged: Boolean = false
 }
 
 /**
@@ -276,16 +278,22 @@ class Store(ctx: Context) {
         }.sortedByDescending { it.second }.map { it.first }.take(40).toList()
     }
 
+    // ----- Organización de categorías (la usa Organizer) -----
+    fun orgJson(base: String): JSONObject = read(base)
+    fun orgWrite(base: String, o: JSONObject) = write(base, o)
+
     // ----- Sincronización -----
 
     /** Datos del perfil actual para subir a la nube. */
     fun exportData(profile: String = profileId): JSONObject =
         JSONObject().put("favs", read("favs", profile)).put("progress", read("progress", profile))
             .put("hidden", read("hidden", profile))
+            .put("catorder", read("catorder", profile)).put("cathidden", read("cathidden", profile))
+            .put("catrename", read("catrename", profile)).put("moves", read("moves", profile))
 
     /** Mezcla lo que viene de la nube: para cada elemento gana el cambio más reciente. */
     fun mergeRemote(data: JSONObject) {
-        for (base in listOf("favs", "progress", "hidden")) {
+        for (base in listOf("favs", "progress", "hidden", "catorder", "cathidden", "catrename", "moves")) {
             val remote = data.optJSONObject(base) ?: continue
             val local = read(base)
             var changed = false

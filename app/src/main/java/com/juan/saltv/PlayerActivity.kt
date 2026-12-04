@@ -397,14 +397,35 @@ class PlayerActivity : AppCompatActivity() {
         val favKeys = store.favKeys()
         val favs = store.favorites().filter { it.kind == Kind.LIVE }
             .map { f -> all.firstOrNull { store.favKey(it) == store.favKey(f) } ?: f }
+        val org = Organizer(store, Kind.LIVE)
         val out = ArrayList<Group>()
         if (favs.isNotEmpty()) out.add(Group("★ Mi lista", favs))
         out.add(Group("Todos los canales", all))
-        all.map { it.group }.filter { it.isNotBlank() }.distinct().forEach { g ->
-            out.add(Group(g, all.filter { it.group == g }))
+        org.visibleCategories(all.map { it.group }.filter { it.isNotBlank() }).forEach { g ->
+            out.add(Group(org.label(g), all.filter { it.group == g }))
         }
         channels.favs = favKeys
         return out
+    }
+
+    /** Mover un canal a otra categoría desde el panel. */
+    private fun moveChannel(item: Item) {
+        val org = Organizer(store, Kind.LIVE)
+        val names = org.visibleCategories(all.map { it.group }.filter { it.isNotBlank() } + org.customCategories())
+        Organizer.chooseCategory(this, item, org, names) {
+            val cur = current
+            val fresh = Organizer(store, Kind.LIVE)
+            all = fresh.arrange(all)
+            if (activeName.isBlank()) {
+                items = all
+                index = items.indexOf(cur).coerceAtLeast(0)
+            }
+            val gs = buildGroups()
+            groups.submit(gs)
+            val sel = groups.selected.coerceIn(0, gs.size - 1)
+            groups.selected = sel
+            channels.show(gs[sel])
+        }
     }
 
     private fun showChannels() {
@@ -513,7 +534,8 @@ class PlayerActivity : AppCompatActivity() {
             }
             tv.setOnLongClickListener {
                 val p = h.bindingAdapterPosition
-                if (p != RecyclerView.NO_POSITION) ItemMenu.show(this@PlayerActivity, shown[p]) {
+                if (p != RecyclerView.NO_POSITION) ItemMenu.show(this@PlayerActivity, shown[p],
+                    moveTo = if (shown[p].kind == Kind.LIVE) ({ moveChannel(shown[p]) }) else null) {
                     val keepGroup = groups.selected
                     val gs = buildGroups()
                     groups.submit(gs)
