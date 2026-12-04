@@ -3,6 +3,11 @@ name: Compilar APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "tools/**"
+      - "supabase/**"
+      - "README.md"
+      - ".github/workflows/lista.yml"
   workflow_dispatch:
 
 permissions:
