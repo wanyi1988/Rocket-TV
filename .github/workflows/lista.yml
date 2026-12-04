@@ -20,6 +20,7 @@ jobs:
         run: |
           pip install --quiet babel
           python tools/organizar_lista.py salida
+          python tools/peliculas_archive.py salida || echo "La lista de películas no se pudo generar hoy"
       - name: Publicar en la rama "listas"
         run: |
           cd salida

@@ -589,6 +589,33 @@ object M3u {
             .replace(Regex("(#EXTINF[^\\n]*?,[^\\n]*?)\\s+((?:https?|rtmp|rtsp|udp)://\\S+)"), "$1\n$2")
     }
 
+    private val VIDEO = listOf(".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".mpg", ".mpeg", ".flv", ".wmv")
+    private val EPISODIO = Regex("(?i)(\\bs\\d{1,2}\\s?e\\d{1,3}\\b|\\bt\\d{1,2}\\s?e\\d{1,3}\\b|\\b\\d{1,2}x\\d{2}\\b|episodio|capitulo|capítulo)")
+    private val GRUPO_PELIS = Regex("(?i)(pel[ií]culas|\\bcine\\b|movies?|\\bvod\\b|filmes?|\\bfilms?\\b)")
+    private val GRUPO_SERIES = Regex("(?i)(\\bs[eé]ries?\\b|tv shows?|temporada|novelas?)")
+
+    /**
+     * Película, episodio o canal en directo:
+     * - "/movie/" o "/series/" en la dirección (listas de Xtream),
+     * - un archivo de vídeo (.mp4, .mkv…) o una categoría de cine/series, siempre que no sea
+     *   una emisión en directo (.m3u8, .ts, .mpd).
+     */
+    private fun kindOf(url: String, name: String, group: String): Kind {
+        val path = url.substringBefore('?').lowercase()
+        if ("/movie/" in path) return Kind.MOVIE
+        if ("/series/" in path) return Kind.EPISODE
+        val stream = path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".ts") ||
+            path.endsWith(".mpd") || "/live/" in path
+        if (stream) return Kind.LIVE
+        val video = VIDEO.any { path.endsWith(it) }
+        val episodio = EPISODIO.containsMatchIn(name) || GRUPO_SERIES.containsMatchIn(group)
+        return when {
+            video || GRUPO_PELIS.containsMatchIn(group) -> if (episodio) Kind.EPISODE else Kind.MOVIE
+            episodio && GRUPO_SERIES.containsMatchIn(group) -> Kind.EPISODE
+            else -> Kind.LIVE
+        }
+    }
+
     fun parse(raw: String): List<Item> {
         val text = normalize(raw)
         val out = ArrayList<Item>()
@@ -617,11 +644,6 @@ object M3u {
                 }
                 line.startsWith("#EXTGRP:") -> group = line.removePrefix("#EXTGRP:").trim().ifBlank { group }
                 line.isNotEmpty() && !line.startsWith("#") && pending -> {
-                    val kind = when {
-                        line.contains("/movie/") -> Kind.MOVIE
-                        line.contains("/series/") -> Kind.EPISODE
-                        else -> Kind.LIVE
-                    }
                     // Formato "url|User-Agent=...&Referer=..." (Kodi)
                     var url = line
                     if (line.contains('|')) {
@@ -635,6 +657,7 @@ object M3u {
                             }
                         }
                     }
+                    val kind = kindOf(url, name, group)
                     out.add(Item(name.ifBlank { url }, url, logo, group, kind, ua = ua, referer = ref))
                     pending = false; ua = ""; ref = ""
                 }
